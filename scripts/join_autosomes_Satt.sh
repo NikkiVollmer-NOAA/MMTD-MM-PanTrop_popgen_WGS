@@ -5,7 +5,7 @@
 OUTDIR=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/GLF_2/autosomes
 cd $OUTDIR
 
-for SET in Satt158 Satt154; do
+for SET in Satt_GOMxATL_ETP_158 Satt_GOMxATL_154; do
   echo "===== $SET"
   # all 20 per-scaffold outputs must exist, be complete and be intact
   missing=0

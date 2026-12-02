@@ -9,7 +9,7 @@
 #SBATCH --job-name=angsd_auto_scaf
 #SBATCH --output=%x.%A.%a.out
 #SBATCH --error=%x.%A.%a.err
-#SBATCH --array=1-40%20      # tasks 1-20 = Satt158 scaffolds 1-20; tasks 21-40 = Satt154 scaffolds 1-20; 20 at a time
+#SBATCH --array=1-40%20      # tasks 1-20 = Satt_GOMxATL_ETP_158 scaffolds 1-20; tasks 21-40 = Satt_GOMxATL_154 scaffolds 1-20; 20 at a time
 
 # Autosome-only, S. attenuata-only genotype likelihoods at the LD-pruned SNP set, one scaffold per task.
 # Same ANGSD settings as angsd_autosomes_Satt.sh (= angsdPCA.sh + -minMapQ 20 -minQ 20) except:
@@ -27,8 +27,8 @@ SNPLIST=$BASEDIR/ANGSDresults/GLF_2/ngsLD_25kb/AllScaffolds_snps.list   # alread
 OUTDIR=$BASEDIR/ANGSDresults/GLF_2/autosomes
 mkdir -p $OUTDIR/by_scaffold
 
-if [ "$SLURM_ARRAY_TASK_ID" -le 20 ]; then SET=Satt158; N=$SLURM_ARRAY_TASK_ID
-else SET=Satt154; N=$((SLURM_ARRAY_TASK_ID - 20)); fi
+if [ "$SLURM_ARRAY_TASK_ID" -le 20 ]; then SET=Satt_GOMxATL_ETP_158; N=$SLURM_ARRAY_TASK_ID
+else SET=Satt_GOMxATL_154; N=$((SLURM_ARRAY_TASK_ID - 20)); fi
 SCAF=HiC_scaffold_${N}
 BAMS=$OUTDIR/bams_${SET}.txt
 echo "Task $SLURM_ARRAY_TASK_ID: set $SET ($(wc -l < $BAMS) BAMs), $SCAF, start $(date)"
