@@ -1,11 +1,14 @@
 #!/bin/bash
 # Join the 20 per-scaffold ANGSD outputs (beagle + mafs) for each set into one file per set, then check them.
-# Run on the login node (or a short job) after all 40 tasks of angsd_autosomes_Satt_byScaffold.sh have finished.
+# Run as a short job after all per-scaffold tasks have finished (angsd_autosomes_Satt_byScaffold.sh: 40 tasks;
+# angsd_autosomes_All190_byScaffold.sh: 20 tasks).
 
 OUTDIR=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/GLF_2/autosomes
 cd $OUTDIR
 
-for SET in Satt_GOMxATL_ETP_158 Satt_GOMxATL_154; do
+# Sets to join: given as arguments (e.g. "bash join_autosomes_Satt.sh All190"); default = the two S. attenuata sets.
+SETS=${@:-"Satt_GOMxATL_ETP_158 Satt_GOMxATL_154"}
+for SET in $SETS; do
   echo "===== $SET"
   # all 20 per-scaffold outputs must exist, be complete and be intact
   missing=0

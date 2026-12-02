@@ -1,0 +1,1398 @@
+---
+title: "*Stenella attenuata* mitogenome analyses: population structure and sex-biased dispersal"
+author: "N. Vollmer"
+date: last-modified
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose
+
+Nuclear whole-genome data (PCA, NGSadmix, F~ST~) show that *S. attenuata* in the Gulf of Mexico (GoM) and western North Atlantic (ATL) form one panmictic population. This document uses the complete mitogenomes (MitoPilot 1.6.0; see `01_mitopilot_sedna_setup.qmd` and `02_stenella_mitogenomes.qmd`) to test for what only a maternally inherited marker can show: matrilineal structure and sex-biased dispersal. The hybrid analyses will be documented separately.
+
+### Where we left off (30 Nov 2026)
+
+- **Step 1 is done:** final set of 154 animals, with 8Satt133 kept.
+- **The relatedness QC found two problems in the nuclear inputs:**
+  - X-linked sites inflate female kinship.
+  - The *S. attenuata*-only beagle files used by ngsRelate and NGSadmix are malformed.
+- **The nuclear reruns on autosomes only** are documented in `Satt_WGS_autosomal_reruns.qmd`.
+- **Step 7 waits for the corrected ngsRelate results.** Steps 2–6 (alignment, diversity, tree, network, GoM vs ATL tests) don't depend on them and can go ahead.
+
+### Analysis plan
+
+| \# | Step | Status |
+|----|------|--------|
+| 1 | Final sample set; relatedness QC | done (autosome recheck in 1.5, 2 Dec) |
+| 1b | Rerun nuclear analyses on autosomes only: documented separately in `Satt_WGS_autosomal_reruns.qmd` | in progress (2 Dec): beagle files and ngsRelate done; PCAngsd 154/158 (job 211172) and NGSadmix 154/158 (job 211076) running; 190-sample input rebuild running (job 211150), then its PCAngsd and NGSadmix; F_ST, PSMC, heterozygosity to do |
+| 2 | Alignment and data preparation | done (2 Dec): alignment, partitions, three datasets, indels ignored |
+| 3 | Diversity statistics | done (2 Dec): *h*, π per region (section "Steps 3 and 6") |
+| 4 | Phylogeny (IQ-TREE) | done (2 Dec), incl. main figure |
+| 5 | Haplotype network | done (2 Dec): median-joining; complete mitogenome (PopART code, main figure) and CR500 (pegas, supplement); write-up notes in 5.4 |
+| 6 | GoM vs ATL tests (AMOVA/Φ~ST~, exact test, rarefaction, private haplotypes) | done except the power analysis (2 Dec) |
+| 7 | Within-GoM spatial tests by sex (mtDNA and nuclear relatedness) | to do |
+| 8 | Matrilines within sampling events (optional) | to decide |
+| 9 | Demographic history (optional) | to decide |
+
+## Sequence quality notes
+
+**8Satt065: 1-bp insertion in trnH (verified real, 1 Dec 2026).**
+
+- 8Satt065 has 8 A's at positions 11,602–11,609 (`...GTATAGTTT AAAAAAAA CCATTAGTTTG...`); all other 189 mitogenomes have 7.
+- **Correction (1 Dec 2026):** this was first described as a frameshift near the 3' end of ND4, based on my quick ORF annotation, which put the ND4 end ~33 bp too late. MitoPilot's annotation of 8Satt065 has **nad4 at 10,211–11,588, identical to the other animals**, and **trnH at 11,589–11,658 (70 bp vs 69)**. The A-run lies in **trnH**, so ND4 is unaffected: no frameshift, no change to the protein.
+- Read support from the MitoPilot alignment (`MitoPilot/Stenella_batch2/out/8Satt065/assemble/conspecific/8Satt065_assembly_1.bam`; 58,068 reads), counting reads that span the run with exact flanks (both orientations):
+
+  | A's | reads |
+  |---|---|
+  | 6 | 0 |
+  | 7 | 0 |
+  | 8 | 504 |
+  | 9 | 5 |
+
+- **Conclusion:** genuine 1-bp length variant in trnH in this animal, not an assembly error; no sign of heteroplasmy (9 A's ≈ 1%, typical sequencing slip). The sequence is kept unchanged.
+- **For Step 2:** it doesn't affect substitution-based distances or the tree (gaps ignored). If haplotypes are defined including indels, 8Satt065 has a unique haplotype.
+
+**Gene and control-region coordinates (note for Step 2).** Coordinates used in earlier exploratory analyses came from a quick ORF-based annotation of one sequence (8Satt061), not from MitoPilot's MITOS2/tRNAscan annotation. The control-region start (after trnP) is accurate to about ±5 bp, and the rRNA and tRNA boundaries are approximate. For partitioning in Step 2, use MitoPilot's annotations (per-gene FASTAs in each export's `genes/` folder, or its GFF/GenBank output).
+
+## Setup
+
+Input files (in `data/`):
+
+- `ngsrelate_final_with_names.txt`: ngsRelate output, all pairs among the 159 *S. attenuata* with WGS data
+- `summary_stats_output.csv`: per-sample mean depth and % of genome covered at ≥ 5×, all 190 WGS samples
+- `METADATA_GreenCanyon_WGS.xlsx`: sample metadata. The "PCA hybrid" column is outdated and is not used.
+- `NikkisData.xlsx`: sequencing-company file lists for plates NOA015 and NOA016 (runs Nov 2024, reruns Jan 2025). The fifth batch (8Satt141, 8Satt143, 8Satt149, 8Satt152) is not in this file.
+
+Sample IDs are spelled differently in some files. All IDs are converted to the spelling used in the mitogenome FASTAs.
+
+```{r}
+#| label: setup
+library(dplyr); library(tidyr); library(ggplot2); library(readxl); library(ggrepel)
+
+rel  <- read.delim("data/ngsrelate_final_with_names.txt")
+cov  <- read.csv("data/summary_stats_output.csv")
+meta <- read_excel("data/METADATA_GreenCanyon_WGS.xlsx")
+
+# metadata spelling -> FASTA spelling (the coverage file also writes AJ-9 as "AJno9")
+id_fix <- c("8Satt043" = "8Satt043b", "8Satt045" = "8Satt045b", "AJ#9" = "AJ-9",
+            "1Slon001F" = "1Slon001f", "9664GOM" = "9664GOMb", "9686GOM" = "9686GOMb")
+meta <- meta %>%
+  mutate(id = trimws(as.character(`Lab ID #`)),
+         id = ifelse(id %in% names(id_fix), id_fix[id], id),
+         region = trimws(`General Location`),
+         date = as.Date(`Collection Date`),
+         jul2009 = format(date, "%Y-%m") == "2009-07",
+         sex = Predicted_Sex)
+
+depth  <- setNames(cov$Mean_Depth, cov$Sample)
+sex    <- setNames(meta$sex, meta$id)
+jul    <- setNames(meta$jul2009, meta$id)
+region <- setNames(meta$region, meta$id)
+
+all_ids <- union(rel$LabID_A, rel$LabID_B)
+stopifnot(all(all_ids %in% names(depth)), all(all_ids %in% meta$id))
+
+theme_set(theme_minimal(base_size = 10) +
+            theme(panel.grid.minor = element_blank(), legend.position = "top",
+                  legend.title = element_blank(), plot.title = element_text(size = 10)))
+```
+
+## Step 1. Final sample set and relatedness QC
+
+> **Caveat (added 1 Dec 2026):** the ngsRelate input used for Steps 1.2–1.3 was malformed (the *S. attenuata*-only beagle file had an extra empty first column, so each individual's genotype likelihoods were read shifted by one value; see `Satt_WGS_autosomal_reruns.qmd`). It also included the X and used allele frequencies from all 190 samples. Every conclusion below that depends on ngsRelate values must be **re-checked on the corrected autosome-only ngsRelate output**: the female-kinship excess, the July 2009 effect and plate test, the Pacific animals' negative kinship, 32Satt004 and 8Satt043b having ordinary Gulf kinship, and 8Satt180/8Satt181 being unrelated. Conclusions not based on ngsRelate (the 8Satt132/8Satt133 duplicate, also supported by identical mitogenomes and metadata; the final sample set) stand.
+
+### 1.1 Which animals are included
+
+The mitogenome dataset has 159 *S. attenuata*: 146 GoM, 9 ATL and 4 Eastern Tropical Pacific (ETP). The population tests use the same animals as the nuclear population analyses (`Satt_GOMxATL_154.txt`), so the mtDNA and nuclear results can be compared directly:
+
+- **Pacific animals excluded** (1Satt003, 1Satt004, 1Satt005, 1Satt006). They are a different population (see 1.2) and were not part of the nuclear population analysis. They are kept as labelled reference samples in the tree and haplotype network, because two Gulf animals carry a Pacific-like mitochondrial lineage.
+- **Duplicate removed: 8Satt132 dropped, 8Satt133 kept.** The two samples are one animal biopsied twice: ngsRelate KING = 0.48 ("Duplicate/MZ twin"), identical mitogenomes (0 differences), consecutive field numbers (GU20040608-04-01/-02), the same date and position, and both male.
+- **No other close kin to remove.** ngsRelate finds no parent–offspring, full-sibling or half-sibling pairs. All other related pairs are classed as "Cousins" (KING ≤ 0.06); these are examined in 1.3.
+
+```{r}
+#| label: sample-set
+etp   <- all_ids[region[all_ids] == "Eastern Tropical Pacific"]
+final <- setdiff(all_ids, c(etp, "8Satt132"))
+rel %>% filter(relationship == "Duplicate/MZ twin") %>%
+  select(LabID_A, LabID_B, relationship, KING, rab, nSites)
+tibble(set = c("ngsRelate (all S. attenuata)", "Pacific (excluded)", "duplicate (excluded)", "final GoM + ATL"),
+       n = c(length(all_ids), length(etp), 1, length(final)))
+table(region = region[final], sex = sex[final])
+```
+
+### 1.2 Pacific animals are a separate nuclear population
+
+All 620 pairs between a Pacific animal and a GoM/ATL animal have negative KING, while the Pacific animals are positively related to each other. So the Pacific animals form a distinct nuclear population, as expected.
+
+The two Gulf animals with Pacific-like mtDNA (32Satt004 and 8Satt043b, clade P) have typical kinship with other GoM/ATL animals. They are ordinary members of the Atlantic population in their nuclear genomes, carrying a Pacific-derived maternal lineage.
+
+```{r}
+#| label: etp-check
+rel %>% filter(relationship != "Duplicate/MZ twin") %>%
+  mutate(pair = c("GoM/ATL - GoM/ATL", "ETP - GoM/ATL", "ETP - ETP")[(LabID_A %in% etp) + (LabID_B %in% etp) + 1]) %>%
+  group_by(pair) %>% summarise(pairs = n(), median_KING = median(KING), min = min(KING), max = max(KING))
+sapply(c("32Satt004", "8Satt043b"), function(x)
+  rel %>% filter((LabID_A == x | LabID_B == x), !(LabID_A %in% etp), !(LabID_B %in% etp)) %>% pull(KING) %>% median())
+```
+
+### 1.3 What drives the "Cousins" pairs? Depth, sampling cruise and sex
+
+There are 122 "Cousins" pairs among the final 154. They looked concentrated in animals sampled on a July 2009 cruise, and several "hub" animals (e.g. 8Satt077 in 27 pairs, 8Satt123 in 23) had low coverage. Three possible drivers were tested: sequencing depth, the July 2009 cruise, and the sex of the two animals.
+
+```{r}
+#| label: pairs
+r <- rel %>% filter(LabID_A %in% final, LabID_B %in% final) %>%
+  mutate(minDP = pmin(depth[LabID_A], depth[LabID_B]),
+         maxDP = pmax(depth[LabID_A], depth[LabID_B]),
+         n_jul = jul[LabID_A] + jul[LabID_B],
+         jul_pair = factor(c("neither July 2009", "one July 2009", "both July 2009")[n_jul + 1],
+                           levels = c("neither July 2009", "one July 2009", "both July 2009")),
+         sexpair = paste(pmin(sex[LabID_A], sex[LabID_B]), pmax(sex[LabID_A], sex[LabID_B]), sep = "-"),
+         dp_bin = cut(minDP, c(0, 4, 6, 10, 20, Inf), labels = c("<4x", "4-6x", "6-10x", "10-20x", ">20x")))
+summary(depth[final])
+table(r$relationship)
+```
+
+**Depth alone does not explain the pattern.** KING barely correlates with the lower depth of the pair. Low-depth pairs that don't involve July 2009 animals are almost never called "Cousins."
+
+```{r}
+#| label: depth-july
+cor.test(r$KING, log(r$minDP), method = "spearman", exact = FALSE)
+r %>% group_by(dp_bin, jul_pair) %>%
+  summarise(pairs = n(), median_KING = median(KING), cousins = sum(relationship == "Cousins"),
+            pct_cousins = round(100 * cousins / pairs, 1), .groups = "drop")
+```
+
+**Sex explains most of the variation.** Per-animal mean kinship splits into two groups, about 0.03 and about 0.02. Almost all animals in the higher group are female, and almost all in the lower group are male. Female–female pairs have the highest KING and male–male pairs the lowest. 100 of the 122 "Cousins" pairs are female–female and only 1 is male–male. Adding the sex of the pair raises the model R² from about 0.10 to 0.58.
+
+```{r}
+#| label: sex
+r %>% group_by(sexpair) %>%
+  summarise(pairs = n(), median_KING = median(KING), cousins = sum(relationship == "Cousins"))
+m0 <- lm(KING ~ log(minDP) + log(maxDP) + jul_pair, data = r)
+m1 <- lm(KING ~ sexpair + jul_pair + log(minDP) + log(maxDP), data = r)
+c(R2_without_sex = summary(m0)$r.squared, R2_with_sex = summary(m1)$r.squared)
+round(summary(m1)$coefficients, 5)   # pairs are not independent: p-values are indicative only
+```
+
+**A smaller July 2009 effect remains after accounting for sex.** 12 of the 18 July 2009 animals are female, which explains much of the original cruise pattern. But even among female–female pairs, pairs of low-depth July 2009 animals have the highest kinship. A permutation test, shuffling the July 2009 label among animals within each sex, checks whether this residual effect is larger than expected by chance. Among female–female pairs, July 2009 pairs have a median KING about 0.011 higher than other pairs, and no permutation reached this value (p < 0.0005).
+
+```{r}
+#| label: july-within-sex
+r %>% filter(sexpair == "FEMALE-FEMALE") %>%
+  group_by(n_jul, low_depth = minDP < 6) %>%
+  summarise(pairs = n(), median_KING = median(KING), cousins = sum(relationship == "Cousins"), .groups = "drop")
+
+ff  <- r %>% filter(sexpair == "FEMALE-FEMALE")
+fem <- final[sex[final] == "FEMALE"]
+stat <- function(j) { n <- j[ff$LabID_A] + j[ff$LabID_B]; median(ff$KING[n == 2]) - median(ff$KING[n == 0]) }
+set.seed(1)
+obs  <- stat(jul[fem])
+perm <- replicate(2000, stat(setNames(sample(jul[fem]), fem)))
+c(observed_difference = round(obs, 4),
+  permutation_p = ifelse(mean(perm >= obs) == 0, "< 0.0005 (0 of 2000)", round(mean(perm >= obs), 4)))
+```
+
+**Sequencing plate.** 11 of the 12 high-kinship July 2009 animals were sequenced on plate NOA015, so the residual July effect could be a plate (library-prep) effect rather than a cruise effect. Each animal was assigned to its plate from the sequencing company's file lists, and the four animals from the fifth batch were labelled "batch 5." Plate was then added to the kinship model, and the within-female July test was repeated within plate NOA015.
+
+```{r}
+#| label: plates
+plate_sheets <- c("241129_NOA015_PanTrop_WGS", "241129_NOA016_PanTrop_WGS",
+                  "250103_NOA015_RERUN_PanTrop_WGS", "250103_NOA016_RERUN_PanTrop_WGS")
+fq <- bind_rows(lapply(plate_sheets, function(sh) {
+  v <- unlist(suppressMessages(read_excel("data/NikkisData.xlsx", sheet = sh, col_names = FALSE)))
+  v <- v[grepl("_S[0-9]+_L00[0-9]_R1_001.fastq.gz$", v)]
+  tibble(id = sub("_S[0-9]+_L00[0-9]_R1.*", "", v), plate = sub(".*_(NOA01[56])_.*", "\\1", sh))
+})) %>% distinct()
+stopifnot(!any(duplicated(fq$id)))                       # no sample on both plates
+plate <- setNames(fq$plate, fq$id)
+plate[c("8Satt141", "8Satt143", "8Satt149", "8Satt152")] <- "batch5"
+stopifnot(all(final %in% names(plate)))
+table(plate = plate[final], July_2009 = jul[final], sex = sex[final])
+```
+
+```{r}
+#| label: plate-model
+r <- r %>% mutate(platepair = ifelse(plate[LabID_A] == plate[LabID_B], paste("both", plate[LabID_A]), "different plates"))
+r %>% group_by(sexpair, platepair) %>%
+  summarise(pairs = n(), median_KING = median(KING), cousins = sum(relationship == "Cousins"), .groups = "drop")
+m2 <- lm(KING ~ sexpair + platepair + jul_pair + log(minDP) + log(maxDP), data = r)
+c(R2_sex_depth_july = summary(m1)$r.squared, R2_plus_plate = summary(m2)$r.squared)
+round(summary(m2)$coefficients, 5)   # pairs are not independent: p-values are indicative only
+
+# July 2009 effect among female-female pairs on plate NOA015 only
+ff15  <- ff %>% filter(plate[LabID_A] == "NOA015", plate[LabID_B] == "NOA015")
+fem15 <- fem[plate[fem] == "NOA015"]
+stat15 <- function(j) { n <- j[ff15$LabID_A] + j[ff15$LabID_B]; median(ff15$KING[n == 2]) - median(ff15$KING[n == 0]) }
+set.seed(1)
+obs15  <- stat15(jul[fem15])
+perm15 <- replicate(2000, stat15(setNames(sample(jul[fem15]), fem15)))
+c(NOA015_females = length(fem15), July_2009_females = sum(jul[fem15]),
+  observed_difference = round(obs15, 4), permutation_p = round(mean(perm15 >= obs15), 4))
+```
+
+**Plate does not explain the July 2009 effect.** Adding plate to the model barely changes the fit (R² 0.578 → 0.580). Kinship between animals on the same plate is no higher than between animals on different plates. Among the 31 females on plate NOA015, pairs of July 2009 animals still have a median KING about 0.009 higher than other pairs (permutation p = 0.0005). So the residual July 2009 effect is not a plate or library-prep effect. The remaining explanations are a real, weak excess of relatedness among animals sampled together on that cruise, or a sample-quality effect in those 2009 biopsies (most are low depth). These can't be separated until ngsRelate is rerun without the X.
+
+```{r}
+#| label: fig-kinship
+#| fig-cap: "Mean ngsRelate kinship of each animal with the other 153, against its sequencing depth. Colour shows sex; triangles mark animals sampled in July 2009. Labelled animals are in 9 or more 'Cousins' pairs."
+#| fig-width: 7
+#| fig-height: 4.5
+per <- r %>% select(a = LabID_A, b = LabID_B, KING, relationship) %>%
+  { bind_rows(., rename(., a = b, b = a)) } %>%
+  group_by(id = a) %>%
+  summarise(mean_KING = mean(KING), n_cousins = sum(relationship == "Cousins"), .groups = "drop") %>%
+  mutate(depth = depth[id], sex = sex[id], July_2009 = jul[id])
+table(sex = per$sex, high_group = per$mean_KING > 0.0255)
+
+ggplot(per, aes(depth, mean_KING, colour = sex, shape = July_2009)) +
+  geom_point(size = 2) + scale_x_log10(breaks = c(2, 3, 5, 10, 20, 40)) +
+  scale_colour_manual(values = c(FEMALE = "#f47230", MALE = "#257de0")) +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 17), labels = c("other dates", "July 2009")) +
+  geom_text_repel(data = filter(per, n_cousins >= 9), aes(label = id), size = 2.6, colour = "#191919",
+                  min.segment.length = 0, segment.colour = "#9a9a9a", show.legend = FALSE, seed = 1) +
+  labs(x = "Mean depth (x, log scale)", y = "Mean KING with the other 153 animals")
+```
+
+### 1.4 Conclusions and actions from Step 1
+
+- **Final sample set:** 154 animals (145 GoM, 9 ATL), with 8Satt133 kept and 8Satt132 dropped. This matches `Satt_GOMxATL_154.txt`.
+- **No close kin:** no first- or second-degree relatives remain, so no further animals are removed.
+- **Sex bias in ngsRelate kinship:** female–female pairs are systematically more "related" than male–male pairs. This is not biological. The most likely cause is X-linked sites in the ngsRelate input: females carry two X copies and males one, so X-linked genotypes inflate apparent kinship among females. Most "Cousins" calls are this artefact.
+- **Why this matters for Step 7:** an artefactual excess of female–female relatedness is exactly the signal that would be read as female philopatry.
+- **Action:** all nuclear population-structure analyses were run on all scaffolds, including the X and Y. They are to be rerun on autosomes only (HiC_scaffold_1–20), documented in `Satt_WGS_autosomal_reruns.qmd`. Step 7 waits for the corrected ngsRelate results, and the Step 1.3 check will be repeated on them.
+- **Residual July 2009 effect:** among females, July 2009 animals are still slightly more related to each other than expected (KING about 0.01 higher), mostly the low-depth ones. It is not a sequencing-plate effect: it remains within plate NOA015. Re-evaluate it once ngsRelate has been rerun without the X. If it persists, it is either a real, weak relatedness among animals sampled together or a sample-quality effect in the 2009 biopsies. **Update 1 Dec:** the July 2009 'hub' animals are largely the same females whose libraries show strong enrichment of a multi-copy dolphin repeat (high Y_Ratio; see `Satt_WGS_autosomal_reruns.qmd`). This favours a sample-quality explanation; to be re-checked on the corrected ngsRelate output.
+- **11 animals don't fit the sex split** (7 females with low mean kinship, 4 males with high). **Update 1 Dec:** sex calls are confirmed correct for all 190 samples (X_Ratio separates the sexes with a wide gap and matches field sex everywhere it exists; see `Satt_WGS_autosomal_reruns.qmd`), so the misfits are not sex-call errors. Re-examine them on the corrected ngsRelate output.
+- **Pacific animals:** they are a distinct nuclear population. The Gulf animals carrying the Pacific-like lineage (clade P) are nuclear Gulf animals.
+
+### 1.5 Recheck on the corrected ngsRelate output (2 Dec 2026)
+
+**Input:** ngsRelate rerun on the autosomes only (HiC_scaffold_1–20), with correctly formatted beagle files and *S. attenuata*-only allele frequencies (`Satt_WGS_autosomal_reruns.qmd`, ngsRelate section). Outputs `ngsrelate_autosomes_Satt_GOMxATL_154` (11,781 pairs = C(154,2)) and `ngsrelate_autosomes_Satt_GOMxATL_ETP_158` (12,403 pairs = C(158,2)); animal IDs taken from the `-z` names. 527,660–610,909 sites per pair. Copied to `data/` (MD5 05b7f3ab… and 00cf6b56…).
+
+**Script:** `scripts/01b_ngsrelate_autosomes_recheck.R`, run by Claude with NV's agreement (the files were sent for checking). It repeats the 1.2–1.4 checks and compares them with the old run.
+- KING classes use the same cut-offs as the old file: Cousins ≥ 0.0442, second degree ≥ 0.0884, first degree ≥ 0.177, duplicate ≥ 0.354. The script confirms these reproduce every old label.
+- Supplementary checks on `rab` (ngsRelate's frequency-based relatedness) were run inline and are reported below.
+
+**Results:**
+
+| Check | Old run (malformed, X included, 190-sample frequencies) | Corrected run |
+|---|---|---|
+| Median KING: female–female / female–male / male–male | 0.036 / 0.026 / 0.016 | **0.0351 / 0.0344 / 0.0338** |
+| Median `rab` by the same sex pairs | – | 0.0020 / 0.0019 / 0.0022 |
+| Variance in KING explained by sex (R² with vs without sex) | 0.58 vs 0.10 | **0.177 vs 0.166** |
+| KING "Cousins" pairs (≥ 0.0442), of 11,781 | 122 (100 female–female) | 380 (112 FF, 172 FM, 96 MM) |
+| Second-degree or closer (KING ≥ 0.0884) | 0 | **0** |
+| `rab` ≥ 0.125 (first cousins or closer would be ≥ 0.0625–0.125) | – | **0** (2 pairs between 0.0625 and 0.08) |
+| Pacific–GoM/ATL pairs: median KING; number positive | −0.06; 0 of 620 | **−0.0623; 0 of 616** |
+| Pacific–Pacific pairs: median KING | positive | **0.0433 (6 of 6 positive)** |
+| 32Satt004 / 8Satt043b (clade P mtDNA): median KING with GoM/ATL animals | typical | **0.0315 / 0.0401** (all pairs 0.0342) |
+| 8Satt180–8Satt181 | unrelated | **unrelated** (KING 0.035, `rab` 0.006) |
+| July 2009 effect, female–female pairs: KING difference, permutation p | +0.011, p < 0.0005 | **+0.0127, p < 0.0005**; male–male: +0.0027, p = 0.09 |
+| Old vs new KING, same pairs (Spearman) | – | r = 0.67 |
+
+**Interpretation:**
+1. **The female excess was an artefact, now gone (confirmed).** With autosomes only and correct inputs, kinship no longer depends on sex: medians differ by < 0.002 KING, and sex adds about 1% explained variance instead of 48%. The X (with the malformed file) caused the pattern recorded in 1.3, as inferred.
+2. **KING has a uniform positive baseline in this dataset:**
+   - Every GoM/ATL pair has positive KING (median 0.034, minimum 0.0001). In a panmictic sample of unrelated animals it should centre near 0.
+   - The "Cousins" cut-off (0.0442) therefore sits just above the baseline, and the 380 "Cousins" calls are the upper tail of that offset, not cousins. Their number rose from 122 because male–male pairs no longer sit below the baseline.
+   - **Recommendation:** classify relatedness with `rab`, which uses the now-correct *S. attenuata* allele frequencies, not KING with fixed cut-offs. By `rab`, the median pair is 0.002 and 99.9% of pairs are below 0.024.
+3. **No close relatives.** By either measure there are no first- or second-degree pairs, so the final 154 stands. The only pairs near first-cousin level (`rab` 0.04–0.08) are:
+   - a group of four GoM animals sampled on different dates: 8Satt152 (2003-07-16), 8Satt154 (2003-06-25), 8Satt168 (2009-06-20) and 8Satt171 (2014-10-27). They carry different maternal lineages (8Satt171 in D, 8Satt152 in A2, 8Satt154 and 8Satt168 in A1), so any relationship is not through the mother line, or is older;
+   - 7Satt013–7Satt014 (ATL, biopsied on the same day, 2016-08-18; `rab` 0.048).
+4. **The low-depth "hub" animals remain in KING:** July 2009 females 8Satt077, 8Satt100, 8Satt119, 8Satt123 and 8Satt096, plus 7Satt018 (2.15x) and 8Satt139.
+   - The July 2009 female–female excess persists in KING (+0.0127) and slightly in `rab` (median 0.009 vs 0.002).
+   - Per-animal mean KING correlates negatively with depth (Spearman −0.25).
+   - Now that the X is excluded, this is best explained by sample quality: the same females have the repeat-enriched libraries noted on 1 Dec. A small real excess of relatedness among animals sampled together can't be fully excluded, but it is at most distant (`rab` ≈ 0.01). For Step 7, July 2009 sampling (or depth) should be a covariate or sensitivity check.
+5. **Pacific animals:** confirmed as a distinct nuclear population. **Clade P carriers** 32Satt004 and 8Satt043b are confirmed as ordinary GoM/ATL animals in their nuclear genomes: both have positive kinship with GoM/ATL animals, unlike Pacific animals. 8Satt043b's slightly higher median (0.040) fits the low-depth pattern (3.7x); 32Satt004 is 36x. **8Satt180/8Satt181** confirmed unrelated.
+6. **7Satt016** (ATL, intermediate on PC1): its median KING with Pacific animals (−0.0635) is the same as for GoM/ATL animals in general (−0.0623), so kinship gives no sign of Pacific ancestry. Its kinship with the other 153 is lower than typical (0.0259 vs 0.034), more consistent with a sample-quality or contamination effect. The NGSadmix test still to do.
+
+**Decisions (NV, 2 Dec 2026):**
+- **Paper:** report relatedness QC in one sentence, citing both estimators and no category counts. Draft: "No pairs of animals were closely related: no pair reached second-degree relatedness (KING-robust < 0.0884 for all pairs) and all `rab` values were < 0.08, below the 0.125 expected for first cousins. One duplicate sample (8Satt132/8Satt133) was removed." The KING "Cousins" count (380 pairs) is not reported, because it reflects KING's uniform positive offset, not cousins.
+- **Step 7:** which estimator to use for pairwise relatedness values is left open until Step 7 is designed. Claude's suggestion: `rab` within the 154 (correct *S. attenuata* frequencies), with KING as a sensitivity check; KING only for comparisons including Pacific animals.
+- Still open: whether to mention the 8Satt152/154/168/171 group and the 7Satt013–7Satt014 pair (no removal needed for mtDNA). **Update 2 Dec:** they drive PC1 and PC3 of the nuclear PCA, so the nuclear PCA/NGSadmix use one animal per group (`Satt_GOMxATL_unrel_150`; see `Satt_WGS_autosomal_reruns.qmd`). They will therefore be mentioned in the paper.
+
+## Step 2. Alignment and data preparation (planning)
+
+### 2.1 Which sequences (decided 1 Dec 2026)
+
+**One master alignment of all 190 mitogenomes** (the four MitoPilot exports `Stenella_batch1–4.fasta`). Each analysis then takes a subset of the aligned sequences by name, so every analysis shares the same alignment positions and gene coordinates.
+
+| Analysis | Subset |
+|---|---|
+| Diversity statistics; GoM vs ATL tests; within-Gulf sex-bias tests | final 154 GoM + ATL *S. attenuata* (8Satt133 kept) |
+| Haplotype network | the 154, with the 4 Pacific animals as labelled references |
+| Tree | the 154 + 4 Pacific + 16 *S. frontalis* + 2 *S. longirostris* (outgroups) |
+| Hybrid analyses (separate chat) | the 13 putative hybrids with the rest |
+
+- **8Satt132** (duplicate of 8Satt133; identical mitogenome) stays in the master alignment for completeness and is excluded from every subset.
+- **The 13 putative hybrids** are excluded from the population-structure tree. Their hybrid status comes from N. Vollmer's nuclear analyses (earlier PCA calls; admixtools f3/f4-ratio), not reviewed in this document. The mtDNA cannot show hybrid status, only the maternal species (12 *S. attenuata*-type, 1 *S. frontalis*-type: 9938GOM). Their status will be evaluated in the hybrid analyses.
+
+### 2.2 Alignment tool (decided 1 Dec 2026)
+
+- **MAFFT on SEDNA** (command line, `--auto`), so the alignment is fully reproducible and recorded here with its exact command and version.
+- **Geneious (desktop) for inspection:** view the alignment, check misaligned stretches, the control region and indels (e.g. 8Satt065), and view MitoPilot's annotations. Not used to produce the alignment; record the Geneious version if any edits are made.
+- Sequence headers are shortened to the sample ID before aligning (MitoPilot headers carry extra fields).
+- **MAFFT installation:** not available on SEDNA as a module or shared conda env, so installed in a user conda env (1 Dec 2026): `conda create -n mafft -c conda-forge -c bioconda mafft -y` → **MAFFT v7.526 (2024/Apr/26)**.
+
+### 2.3 Input files and alignment script
+
+**Input (verified 1 Dec 2026):** MitoPilot exports on SEDNA, `/scratch2/nvollmer/MitoPilot/Stenella_batchN/out/export/Stenella_batchN/Stenella_batchN.fasta` (N = 1–4). Their MD5 checksums match the copies checked on 30 Nov (190 sequences, IDs, lengths, trnF start):
+
+| File | Bytes | MD5 |
+|---|---|---|
+| Stenella_batch1.fasta | 786,643 | 316e4f67a8520e04d0f7bd9948bcfaef |
+| Stenella_batch2.fasta | 786,471 | 592a7cc60564e1e90c887596cc398c6c |
+| Stenella_batch3.fasta | 786,641 | a6b4690ad0ee516a808e75beb1a1059e |
+| Stenella_batch4.fasta | 820,094 | ffafa89b19c72d88b58e6b701727b959 |
+
+Each export folder also has a whole-genome feature table (`Stenella_batchN.tbl`), `GFFs/`, per-gene FASTAs and tables (`genes/`) and `Stenella_batchN_sample_info.csv`. These will be used for the gene and control-region coordinates (2.4).
+
+**Script** (`scripts/mtDNA_01_align.sh`). Tested on the same four files with MAFFT v7.505: 190 sequences in; lengths 16,384 (1), 16,385 (4), 16,386 (164), 16,387 (21); no non-ACGT; `--auto` chose FFT-NS-2; 16,392 aligned columns, 12 with gaps; no sequence altered apart from gaps; ~10 s. The SEDNA run uses v7.526.
+
+```{bash}
+#| eval: false
+#!/bin/bash
+# mtDNA Step 2: master alignment of all 190 mitogenomes (MitoPilot 1.6.0 exports, batches 1-4).
+#   1. combine the four exports and shorten headers to the sample ID
+#   2. check the combined input (190 sequences, unique IDs, lengths, bases)
+#   3. align with MAFFT --auto
+#   4. check the alignment (190 sequences, one aligned length, ungapped sequences unchanged)
+# Quick (seconds to minutes); can run on the login node.
+# Requires the user conda env "mafft" (MAFFT v7.526).
+
+set -euo pipefail
+MP=/scratch2/nvollmer/MitoPilot
+OUT=/scratch2/nvollmer/analysis/mtDNA
+mkdir -p $OUT && cd $OUT
+
+# one line per sequence: "ID<TAB>SEQUENCE" (upper case, gaps kept)
+linearize() { awk '/^>/{if(id)print id"\t"toupper(s); id=substr($1,2); s=""; next}{s=s $0} END{print id"\t"toupper(s)}' "$1"; }
+
+# ---- 1. combine + shorten headers ("8Satt065 [organism=...] ..." -> "8Satt065") ----
+for b in 1 2 3 4; do cat $MP/Stenella_batch${b}/out/export/Stenella_batch${b}/Stenella_batch${b}.fasta; done | \
+  sed 's/^>\([^ ]*\).*/>\1/' > Stenella_all190.fasta
+
+# ---- 2. input checks ----
+linearize Stenella_all190.fasta > input_linear.tsv
+echo "== input checks"
+echo "sequences: $(wc -l < input_linear.tsv)   (expected 190)"
+echo "duplicate IDs: $(cut -f1 input_linear.tsv | sort | uniq -d | wc -l)   (expected 0)"
+echo "lengths (bp: count), expected 16384-16387:"
+awk -F'\t' '{print length($2)}' input_linear.tsv | sort -n | uniq -c | awk '{print "  "$2": "$1}'
+echo "non-ACGT characters: $(cut -f2 input_linear.tsv | tr -d 'ACGT\n' | wc -c)   (expected 0)"
+
+# ---- 3. MAFFT ----
+source "$(conda info --base)/etc/profile.d/conda.sh"
+conda activate mafft
+mafft --version 2>&1 | tee mafft_version.txt
+mafft --auto --thread 4 Stenella_all190.fasta > Stenella_all190_mafft.fasta 2> mafft.log
+conda deactivate
+echo "strategy chosen by --auto: $(grep -m1 -o -E '(FFT-NS-[0-9i]+|L-INS-i|G-INS-i|E-INS-i|NW-NS-[0-9i]+)' mafft.log || echo 'see mafft.log')"
+
+# ---- 4. alignment checks ----
+linearize Stenella_all190_mafft.fasta > aln_linear.tsv
+echo "== alignment checks"
+echo "aligned sequences: $(wc -l < aln_linear.tsv)   (expected 190)"
+echo "aligned length(s): $(awk -F'\t' '{print length($2)}' aln_linear.tsv | sort -u | tr '\n' ' ')  (expected a single value)"
+echo "sequences changed by alignment, ignoring gaps: $(join -t $'\t' <(sort input_linear.tsv) \
+  <(awk -F'\t' '{gsub("-","",$2); print $1"\t"$2}' aln_linear.tsv | sort) -a1 -a2 -o 0,1.2,2.2 | \
+  awk -F'\t' '$2!=$3' | wc -l)   (expected 0)"
+echo "columns containing a gap: $(cut -f2 aln_linear.tsv | \
+  awk '{for(i=1;i<=length($0);i++) if(substr($0,i,1)=="-") g[i]=1} END{print length(g)}')"
+echo "output: $OUT/Stenella_all190_mafft.fasta"
+```
+
+**SEDNA run (1 Dec 2026): passed all checks.** 190 sequences, no duplicate IDs, lengths 16,384 (1) / 16,385 (4) / 16,386 (164) / 16,387 (21), no non-ACGT; MAFFT v7.526 (2024/Apr/26), `--auto` chose FFT-NS-2; 190 aligned sequences, single aligned length **16,392 columns**, **12 columns with a gap**, no sequence altered apart from gaps. Identical summary to the v7.505 test run.
+
+Output: `/scratch2/nvollmer/analysis/mtDNA/Stenella_all190_mafft.fasta` (plus `Stenella_all190.fasta`, `input_linear.tsv`, `aln_linear.tsv`, `mafft.log`, `mafft_version.txt`). **Next:** visual inspection in Geneious.
+
+### 2.4 Alignment inspection and manual edit
+
+**Inspection (1 Dec 2026).** All 12 gap columns were checked (positions 23, 5,214, 11,603, 15,474, 15,478, 15,541, 15,594, 15,744, 15,879, 16,192, 16,194, 16,228). Each gap sits at a single, consistent column, and in homopolymer runs MAFFT placed it at the **start** of the run (e.g. 5,214, 11,603 = 8Satt065's ND4 A-run, 15,541). There is **one inconsistency**, at the start of the control region:
+
+- Context `...ATTCCTTG AAAAAA GCTTAT...` (columns 15,466–15,485; A-run = columns 15,474–15,479). Most sequences have 6 A's.
+- One-A deletions are placed in two different columns:
+  - column 15,474 (start of run): 8Satt043b, 8Satt095, 8Satt171, 8Satt204, 8Satt209
+  - column 15,478 (near end of run): **1Slon001, 1Slon001f** only
+- Gap placement within a homopolymer is arbitrary (all placements are equivalent), so only consistency matters. Within *S. attenuata* placement is already consistent; the analyses on the 154 are unaffected either way.
+- Variants `TTGAAAAGAGC` and `TTGAAAAAGGC` (same length as the 6-A version) are genuine substitutions and are correct as aligned.
+
+**Edit 1 (decided 1 Dec 2026; made by hand in Geneious):** in 1Slon001 and 1Slon001f, move the gap from column 15,478 to column 15,474, so every one-A deletion is `TTG-AAAAAGC`. Convention: gap at the start of the run, matching MAFFT's placement everywhere else in the alignment. Only gaps move; no bases change.
+
+- Geneious version: **Geneious Prime 2026.1.3** (build 2026-09-04), Windows PC
+- Edited file: `Stenella_all190_mafft_edited_v1.fasta` (the MAFFT output `Stenella_all190_mafft.fasta` is kept unchanged)
+
+**Verification** (`scripts/mtDNA_02_check_edit.sh`; tested on a simulated version of the edit). Expected result: 190 sequences, same IDs, length 16,392, only ACGT and gaps, 0 sequences with changed bases, only 1Slon001 and 1Slon001f differ, at columns 15,474 and 15,478, and gap columns 12 → 11.
+
+```{bash}
+#| eval: false
+#!/bin/bash
+# Check a hand-edited alignment against the original MAFFT alignment.
+# Confirms that only gaps moved, and reports exactly which sequences and columns changed.
+# Usage: bash mtDNA_02_check_edit.sh <original.fasta> <edited.fasta>
+# Expected for edit 1 (1 Dec 2026): 2 sequences changed (1Slon001, 1Slon001f), columns 15474 and 15478 only;
+#   gap columns 12 -> 11.
+
+set -euo pipefail
+ORIG=$1; EDIT=$2
+# tr -d '\r' removes Windows line endings (e.g. from a Geneious export on a PC)
+linearize() { tr -d '\r' < "$1" | awk '/^>/{if(id)print id"\t"toupper(s); id=substr($1,2); s=""; next}{s=s $0} END{print id"\t"toupper(s)}' | sort; }
+echo "Windows line endings in edited file: $(grep -c $'\r' "$2" || true) lines (handled automatically)"
+linearize $ORIG > /tmp/orig_lin.tsv
+linearize $EDIT > /tmp/edit_lin.tsv
+
+echo "sequences: original $(wc -l < /tmp/orig_lin.tsv), edited $(wc -l < /tmp/edit_lin.tsv)   (expected 190 and 190)"
+if diff <(cut -f1 /tmp/orig_lin.tsv) <(cut -f1 /tmp/edit_lin.tsv) > /dev/null; then echo "same IDs in both: yes"
+else echo "same IDs in both: NO -- names differ, so the remaining checks would compare nothing. First differences:"
+  diff <(cut -f1 /tmp/orig_lin.tsv) <(cut -f1 /tmp/edit_lin.tsv) | head -6; exit 1; fi
+echo "aligned length(s) in edited: $(awk -F'\t' '{print length($2)}' /tmp/edit_lin.tsv | sort -u | tr '\n' ' ')  (expected 16392)"
+echo "characters other than ACGT and '-' in edited: $(cut -f2 /tmp/edit_lin.tsv | tr -d 'ACGT\n-' | wc -c)   (expected 0)"
+echo "sequences whose bases changed (ignoring gaps): $(join -t $'\t' /tmp/orig_lin.tsv /tmp/edit_lin.tsv | \
+  awk -F'\t' '{a=$2; b=$3; gsub("-","",a); gsub("-","",b); if(a!=b) print}' | wc -l)   (expected 0)"
+echo "sequences that differ in the alignment, and the columns that differ:"
+join -t $'\t' /tmp/orig_lin.tsv /tmp/edit_lin.tsv | awk -F'\t' '$2!=$3 {
+  cols=""; for(i=1;i<=length($2);i++) if(substr($2,i,1)!=substr($3,i,1)) cols=cols" "i;
+  printf "  %-10s columns:%s\n      original: %s\n      edited:   %s\n", $1, cols, substr($2,15466,20), substr($3,15466,20) }'
+gapcols() { cut -f2 $1 | awk '{for(i=1;i<=length($0);i++) if(substr($0,i,1)=="-") g[i]=1} END{n=0; for(k in g) n++; print n}'; }
+echo "columns containing a gap: original $(gapcols /tmp/orig_lin.tsv), edited $(gapcols /tmp/edit_lin.tsv)   (expected 12 -> 11)"
+echo "(original/edited excerpts show columns 15466-15485)"
+```
+
+**Result, first check (1 Dec 2026): failed because of the file format, not the edit.** "same IDs: NO", aligned length 16,393, 190 non-ACGT characters. The Geneious export (Windows) ended every line with a carriage return (`\r`), and wrote each sequence on one line, so every name and sequence gained one invisible character. Because no names matched, the original script's "0 sequences changed" was meaningless (it compared nothing).
+
+- **Fixes:**
+  1. Carriage returns removed from the exported file (`sed -i 's/\r$//' Stenella_all190_mafft_edited_v1.fasta`; line endings only, no sequence content).
+  2. Check script updated to strip carriage returns while reading and to stop with a message if names differ. Tested on a Windows-format version of the simulated edit (correct result) and on a file with a renamed sequence (stops at the name check).
+- **Second check (1 Dec 2026): passed.** No Windows line endings remaining; 190 sequences with identical IDs; length 16,392; only ACGT and gaps; 0 sequences with changed bases; only 1Slon001 and 1Slon001f differ, at columns 15,474 and 15,478 (`ATTCCTTGAAAA-AGCTTAT` → `ATTCCTTG-AAAAAGCTTAT`); gap columns 12 → 11.
+
+**Master alignment for all downstream analyses:** `/scratch2/nvollmer/analysis/mtDNA/Stenella_all190_mafft_edited_v1.fasta` (190 sequences × 16,392 columns, 11 gap columns). The unedited MAFFT output is kept as `Stenella_all190_mafft.fasta`.
+
+### 2.5 Gene and control-region coordinates (planning)
+
+**Source:** MitoPilot's NCBI-format feature tables, `.../export/Stenella_batchN/Stenella_batchN.tbl` (one `>Feature <ID>` record per animal; genes on the opposite strand are written with start > end, e.g. `trnQ 3866 3794`, nad6 `14121 13594`). Example, 1Satt003:
+
+- nad1 2,767–3,723; nad2 3,937–4,978 (incomplete TAA stop noted); cob 14,195–15,334
+- trnT 15,335–15,405; trnP 15,471–15,405 (opposite strand; 1-bp overlap with trnT)
+- **`D-loop` 15,472–16,386, note "control region"** (control region annotated by MitoPilot, directly after trnP)
+- My earlier ORF-based estimate of the control-region start (~15,456 in 8Satt061) was ~16 bp too early, which confirms the decision to use MitoPilot's annotation.
+
+**Plan (decided 1 Dec 2026):**
+
+1. Parse all four `.tbl` files, giving each animal's gene coordinates.
+2. Map each animal's coordinates to alignment columns via its row in `Stenella_all190_mafft_edited_v1.fasta`.
+3. QC: for every gene, check that all 190 animals' boundaries fall in the same alignment columns, and report any disagreements.
+4. Define partitions from the agreed columns: protein-coding codon positions 1/2/3 (strand-aware), rRNAs, tRNAs, control region, intergenic spacers. Overlapping columns go to the protein-coding gene if one is involved, otherwise to the first gene.
+5. The script is tested here on the real `.tbl` files before being run on SEDNA.
+
+**Script** (`scripts/mtDNA_03_partitions.py`, Python 3 standard library). Tested on the four real `.tbl` files and a local copy of the edited alignment (same 190 sequences × 16,392 columns, edit applied):
+
+- 190 animals parsed, 38 features each (37 genes + control region), no parsing problems; every animal's control-region end equals its sequence length.
+- trnL/trnS named by anticodon: trnL1 (taa), trnL2 (tag), trnS1 (tga), trnS2 (gct).
+- Reference animal for codon positions (matches the majority gap/base state at every gap column): 1Satt003.
+- **Agreement:** 32 of 38 features agree in all 190 animals. 12 animal–feature differences (of 7,220 boundaries):
+  - 5 single-animal tRNA boundary differences of 6–19 bp (trnQ EH503-9, trnN Sfro124, trnY 32Satt004, trnK 8Satt196, trnL2 8Satt190). Annotation noise; EH503-9 and 8Satt190 are among the six animals with MitoPilot "high error region" flags (in tRNAs). The consensus boundaries are used.
+  - 7 control-region "differences" are artefacts: in 8Satt043b, 8Satt095, 8Satt171, 8Satt204, 8Satt209 and both *S. longirostris* the first control-region column (15,474) is a gap (one fewer A), so their control region starts one column later. Not a real disagreement.
+- **Overlaps** (assigned CDS > rRNA > tRNA > control region; between two CDSs, the first): atp8/atp6 31 columns, nad5/nad6 17, nad4l/nad4 7, cox1/trnS1 5, trnI/trnQ 3, trnT/trnP 1.
+- **Partitions** (all 190 sequences; variable columns):
+
+  | Partition | Columns | Variable | % |
+  |---|---|---|---|
+  | PCG codon position 1 | 3,784 | 202 | 5.3 |
+  | PCG codon position 2 | 3,783 | 45 | 1.2 |
+  | PCG codon position 3 | 3,780 | 821 | 21.7 |
+  | rRNA | 2,551 | 77 | 3.0 |
+  | tRNA | 1,514 | 53 | 3.5 |
+  | control region | 919 | 91 | 9.9 |
+  | intergenic | 61 | 9 | 14.8 |
+  | total | 16,392 | | |
+
+  Variability pos3 >> pos1 > pos2 confirms the reading frames (including nad6 on the opposite strand). No CDS insertion columns (8Satt065's extra base is in trnH).
+- **CDS columns:** nad1 2,768–3,724; nad2 3,938–4,979; cox1 5,364–6,914; cox2 7,054–7,737; atp8 7,810–8,001; atp6 7,971–8,650; cox3 8,651–9,435; nad3 9,505–9,851; nad4l 9,922–10,218; nad4 10,212–11,589; nad5 11,792–13,612; nad6 13,596–14,123 (opposite strand); cob 14,197–15,336. **Control region:** 15,474–16,392 (919 columns).
+
+```{python}
+#| eval: false
+#!/usr/bin/env python3
+"""mtDNA Step 2.5: gene and control-region coordinates in the master alignment, and partitions.
+
+Reads MitoPilot's NCBI feature tables (.tbl) for all animals and the master alignment, converts every
+animal's feature coordinates to alignment columns, checks that all animals agree, and defines partitions.
+Standard library only.
+
+Usage:
+  python3 mtDNA_03_partitions.py <alignment.fasta> <out_dir> <tbl1> [<tbl2> ...]
+
+Outputs (in out_dir):
+  features_alignment_columns.tsv  consensus alignment columns per feature, with agreement counts
+  feature_disagreements.tsv       every animal whose boundary differs from the consensus
+  column_partitions.tsv           one row per alignment column: partition, feature, codon position
+  partitions.nex                  IQ-TREE/NEXUS charsets
+  partition_report.txt            summary and checks
+Rules:
+  - feature names: trnL/trnS distinguished by anticodon (trnL1 = UAA/taa, trnL2 = UAG/tag; trnS1 = UGA/tga, trnS2 = GCU/gct)
+  - overlapping columns: CDS > rRNA > tRNA > control region; between two CDSs, the first CDS in genome order keeps them
+  - codon positions follow each CDS's own strand and start (nad6 on the opposite strand)
+  - columns that are gaps in the reference animal inside a CDS (insertions in a few animals) are not given a codon
+    position; they go to the 'PCG_insertion' set and are reported
+"""
+import sys, os, re, collections
+
+aln_file, out_dir, tbl_files = sys.argv[1], sys.argv[2], sys.argv[3:]
+os.makedirs(out_dir, exist_ok=True)
+ANTICODON_NAME = {("trnL", "taa"): "trnL1", ("trnL", "tag"): "trnL2", ("trnS", "tga"): "trnS1", ("trnS", "gct"): "trnS2"}
+PRIORITY = {"CDS": 4, "rRNA": 3, "tRNA": 2, "D-loop": 1}
+
+# ---------- read alignment ----------
+aln, order, cur = {}, [], None
+for line in open(aln_file):
+    line = line.strip().replace("\r", "")
+    if not line: continue
+    if line.startswith(">"):
+        cur = line[1:].split()[0]; aln[cur] = []; order.append(cur)
+    else:
+        aln[cur].append(line.upper())
+aln = {k: "".join(v) for k, v in aln.items()}
+L = len(next(iter(aln.values())))
+assert all(len(s) == L for s in aln.values()), "alignment rows differ in length"
+
+def pos_to_col(seq):
+    """1-based ungapped position -> 1-based alignment column"""
+    m, p = {}, 0
+    for c, ch in enumerate(seq, 1):
+        if ch != "-":
+            p += 1; m[p] = c
+    return m, p
+
+# ---------- read feature tables ----------
+feats = {}   # animal -> list of dicts (genome order)
+for f in tbl_files:
+    animal, pending = None, None
+    for raw in open(f):
+        line = raw.rstrip("\n").replace("\r", "")
+        if line.startswith(">Feature"):
+            animal = line.split()[1]; feats[animal] = []; pending = None; continue
+        parts = line.split("\t")
+        if parts[0].strip().isdigit():                      # feature line: start, end, type
+            a, b, ftype = int(parts[0]), int(parts[1]), parts[2].strip()
+            if ftype == "gene":
+                pending = {"start": a, "end": b, "name": None, "type": None, "anticodon": None}
+                feats[animal].append(pending)
+            elif ftype == "D-loop":
+                pending = {"start": a, "end": b, "name": "control_region", "type": "D-loop", "anticodon": None}
+                feats[animal].append(pending)
+            else:                                           # tRNA/rRNA/CDS line following its gene line
+                if pending and (pending["start"], pending["end"]) == (a, b):
+                    pending["type"] = ftype
+        else:                                               # qualifier line
+            q = [x.strip() for x in parts if x.strip()]
+            if len(q) >= 2 and pending is not None:
+                if q[0] == "gene": pending["name"] = q[1]
+                if q[0] == "note" and q[1].startswith("anticodon:"): pending["anticodon"] = q[1].split(":")[1]
+
+problems = []
+for animal, fl in feats.items():
+    for d in fl:
+        if d["name"] in ("trnL", "trnS"):
+            d["name"] = ANTICODON_NAME.get((d["name"], d["anticodon"]), d["name"] + "_" + str(d["anticodon"]))
+        if d["type"] is None: problems.append(f"{animal}: no type for feature {d['name']} {d['start']}-{d['end']}")
+        d["strand"] = "+" if d["start"] <= d["end"] else "-"
+        d["lo"], d["hi"] = min(d["start"], d["end"]), max(d["start"], d["end"])
+
+missing_aln = sorted(set(feats) - set(aln)); missing_tbl = sorted(set(aln) - set(feats))
+
+# ---------- map to alignment columns ----------
+cols = collections.defaultdict(dict)    # feature name -> animal -> (col_lo, col_hi, strand, type)
+for animal, fl in feats.items():
+    if animal not in aln: continue
+    m, seqlen = pos_to_col(aln[animal])
+    dl = [d for d in fl if d["type"] == "D-loop"]
+    if not dl or dl[0]["hi"] != seqlen:
+        problems.append(f"{animal}: control region end {dl[0]['hi'] if dl else 'NA'} != sequence length {seqlen}")
+    names = [d["name"] for d in fl]
+    if len(names) != len(set(names)): problems.append(f"{animal}: duplicate feature names {names}")
+    for d in fl:
+        cols[d["name"]][animal] = (m[d["lo"]], m[d["hi"]], d["strand"], d["type"])
+
+# consensus and disagreements
+gene_order = [d["name"] for d in feats[next(a for a in order if a in feats)]]
+cons, rows, dis = {}, [], []
+for name in gene_order:
+    v = cols[name]
+    mode = collections.Counter(v.values()).most_common(1)[0][0]
+    cons[name] = mode
+    n_agree = sum(1 for x in v.values() if x == mode)
+    rows.append((name, mode[3], mode[2], mode[0], mode[1], mode[1] - mode[0] + 1, n_agree, len(v)))
+    for animal, x in v.items():
+        if x != mode:
+            dis.append((name, animal, mode[0], mode[1], x[0], x[1], x[2], x[3]))
+
+# ---------- reference animal for codon positions ----------
+# one whose gap/base state matches the majority at every gap column
+gapcols = [c for c in range(L) if any(s[c] == "-" for s in aln.values())]
+modal = {c: collections.Counter(s[c] == "-" for s in aln.values()).most_common(1)[0][0] for c in gapcols}
+ref = next(a for a in order if a in feats and all((aln[a][c] == "-") == modal[c] for c in gapcols))
+ref_m, _ = pos_to_col(aln[ref])
+ref_col_to_pos = {c: p for p, c in ref_m.items()}
+
+# ---------- assign each column ----------
+part = ["intergenic"] * (L + 1); feat_of = [""] * (L + 1); codon = [0] * (L + 1); prio = [0] * (L + 1)
+overlap_cols = collections.Counter()
+for name in gene_order:
+    lo, hi, strand, ftype = cons[name]
+    rd = next(d for d in feats[ref] if d["name"] == name)
+    for c in range(lo, hi + 1):
+        p = PRIORITY[ftype]
+        if prio[c] > 0: overlap_cols[(feat_of[c], name)] += 1
+        if p > prio[c] or (p == prio[c] and prio[c] == 0):
+            prio[c] = p; feat_of[c] = name
+            if ftype == "CDS":
+                rp = ref_col_to_pos.get(c)
+                if rp is None:                      # gap in the reference: insertion in a few animals
+                    part[c] = "PCG_insertion"; codon[c] = 0
+                else:
+                    off = (rp - rd["lo"]) if strand == "+" else (rd["hi"] - rp)
+                    codon[c] = off % 3 + 1; part[c] = f"PCG_pos{codon[c]}"
+            else:
+                part[c] = {"rRNA": "rRNA", "tRNA": "tRNA", "D-loop": "control_region"}[ftype]; codon[c] = 0
+
+# ---------- variability by partition (sanity check: pos3 >> pos1 > pos2) ----------
+var = collections.Counter(); size = collections.Counter()
+for c in range(1, L + 1):
+    size[part[c]] += 1
+    states = {s[c - 1] for s in aln.values()} - {"-"}
+    if len(states) > 1: var[part[c]] += 1
+
+# ---------- write outputs ----------
+with open(os.path.join(out_dir, "features_alignment_columns.tsv"), "w") as fh:
+    fh.write("feature\ttype\tstrand\tcol_start\tcol_end\tcolumns\tn_agree\tn_animals\n")
+    for r in rows: fh.write("\t".join(map(str, r)) + "\n")
+with open(os.path.join(out_dir, "feature_disagreements.tsv"), "w") as fh:
+    fh.write("feature\tanimal\tconsensus_start\tconsensus_end\tanimal_start\tanimal_end\tstrand\ttype\n")
+    for r in dis: fh.write("\t".join(map(str, r)) + "\n")
+with open(os.path.join(out_dir, "column_partitions.tsv"), "w") as fh:
+    fh.write("column\tpartition\tfeature\tcodon_pos\n")
+    for c in range(1, L + 1): fh.write(f"{c}\t{part[c]}\t{feat_of[c]}\t{codon[c]}\n")
+
+def ranges(ix):
+    out, s = [], None
+    for i in ix:
+        if s is None: s = prev = i
+        elif i == prev + 1: prev = i
+        else: out.append(f"{s}-{prev}" if prev > s else f"{s}"); s = prev = i
+    if s is not None: out.append(f"{s}-{prev}" if prev > s else f"{s}")
+    return " ".join(out)
+PARTS = ["PCG_pos1", "PCG_pos2", "PCG_pos3", "rRNA", "tRNA", "control_region", "intergenic", "PCG_insertion"]
+with open(os.path.join(out_dir, "partitions.nex"), "w") as fh:
+    fh.write("#nexus\nbegin sets;\n")
+    for p in PARTS:
+        ix = [c for c in range(1, L + 1) if part[c] == p]
+        if ix: fh.write(f"  charset {p} = {ranges(ix)};\n")
+    fh.write("end;\n")
+
+with open(os.path.join(out_dir, "partition_report.txt"), "w") as fh:
+    def w(x=""): print(x); fh.write(x + "\n")
+    w(f"alignment: {aln_file}  ({len(aln)} sequences x {L} columns)")
+    w(f"feature tables: {len(feats)} animals; missing from alignment: {missing_aln or 'none'}; alignment rows without a table: {missing_tbl or 'none'}")
+    w(f"features per animal: {sorted(collections.Counter(len(v) for v in feats.values()).items())}  (expected all 38 = 37 genes + control region)")
+    w(f"parsing/consistency problems: {len(problems)}"); [w('  ' + p) for p in problems[:20]]
+    w(f"reference animal for codon positions: {ref}")
+    w(f"features where all animals agree on alignment columns: {sum(1 for r in rows if r[6] == r[7])} of {len(rows)}")
+    w(f"animal-feature boundary disagreements: {len(dis)} (details in feature_disagreements.tsv)")
+    if dis:
+        for (name, animal, *_r) in dis[:15]: w(f"  {name}: {animal} {_r}")
+    w("overlapping columns (kept by first-named / higher-priority feature):")
+    for (a, b), n in sorted(overlap_cols.items(), key=lambda x: -x[1]): w(f"  {a} / {b}: {n}")
+    w("partition sizes and variable columns (all 190 sequences):")
+    for p in PARTS:
+        if size[p]: w(f"  {p:15s} {size[p]:6d} columns, {var[p]:5d} variable ({100*var[p]/size[p]:.1f}%)")
+    w(f"  total {sum(size.values())} columns (expected {L})")
+    pcg = [r for r in rows if r[1] == "CDS"]
+    w("CDS consensus columns: " + ", ".join(f"{r[0]} {r[3]}-{r[4]}{'' if r[2] == '+' else ' (-)'}" for r in pcg))
+    cr = cons["control_region"]; w(f"control region columns: {cr[0]}-{cr[1]} ({cr[1]-cr[0]+1} columns)")
+```
+
+**SEDNA run (1 Dec 2026): identical to the test.** Same reference animal (1Satt003), the same 32/38 features in full agreement and the same 12 differences, identical partition sizes and variability, identical CDS and control-region columns. Outputs in `/scratch2/nvollmer/analysis/mtDNA/partitions/`: `features_alignment_columns.tsv`, `feature_disagreements.tsv`, `column_partitions.tsv`, `partitions.nex`, `partition_report.txt`.
+
+### 2.6 Analysis datasets and haplotype definition (decisions 4 and 5)
+
+**Decided 1 Dec 2026**, after comparing what recent cetacean mitogenome studies did (table below).
+
+**Decision 4: three datasets, following Morin et al. (2023).** All are cut from the one master alignment (`Stenella_all190_mafft_edited_v1.fasta`), then subset by animal for each analysis (2.1).
+
+| Dataset | Alignment columns | Contents | Main use |
+|---|---|---|---|
+| Complete mitogenome | 1–16,392 | everything | main population-genetic analyses; networks; trees with the control region as its own partition (`partitions.nex`) |
+| Coding (no control region) | 1–15,473 | trnF to trnP: all rRNA, tRNA and protein-coding genes plus the 61 intergenic columns | robustness check; main dataset for any tree or dating analysis |
+| Control region, first 500 bp | 15,474–15,975 (502 columns: the first 500 control-region bases of reference animal 1Satt003 plus its 2 gap columns; computed in 2.7) | 5′ end of the control region | comparison with control-region-only studies |
+
+- **ND6 kept** in all datasets. Leslie et al. (2019) and Albertson et al. (2022) dropped it because it lies on the opposite strand; here its codon positions are assigned strand-aware (2.5), so it can stay.
+- The control region is complete in all 190 animals, so it is not dropped for missing data (the reason Leslie et al. 2019 excluded it).
+
+**Decision 5: haplotypes defined ignoring indels** (as in Morin et al. 2023, strataG `labelHaplotypes`). Indels are checked by eye instead (2.4). Before any haplotype-frequency statistic, haplotype diversity is checked first. Becker et al. (2024) found complete-mitogenome haplotype diversity too high for frequency-based comparisons and relied on ΦST and dA. If that is also true here, ΦST/dA carry the inference, and haplotype-frequency F_ST is reported but given little weight.
+
+**Literature comparison** (compiled 1 Dec 2026; Arick et al. 2025 considered and not used):
+
+| Study | Species / data | Control-region treatment | Indels / haplotypes |
+|---|---|---|---|
+| Morin et al. 2023, *J. Heredity* | mitogenomes from many pairs of recognised cetacean populations, subspecies and species (taxonomic guidelines) | three datasets: complete; coding only (all contiguous rRNA, tRNA, protein-coding sequence, no control region); first 500 bp of the control region. Coding-only results in the supplement, minimal differences | haplotypes ignoring indels (strataG); indels inspected visually; dA, ΦST, F_ST |
+| Leslie et al. 2019, *Mar. Mamm. Sci.* | *S. attenuata* / *S. longirostris*, ETP | control region removed (missing data); ND6 and tRNAs also removed | strataG; ΦST (JC69) |
+| Becker et al. 2024, *Mar. Mamm. Sci.* | *Delphinus*, 55 complete mitogenomes | complete mitogenome, control region one of 16 ModelFinder partitions; separate 366-bp partial control-region dataset (n = 329 with GenBank) | gap sites excluded for dA; haplotype-frequency comparisons judged inappropriate (high haplotype diversity); ΦST and dA used |
+| Albertson et al. 2022, *Mar. Mamm. Sci.* | rough-toothed dolphin | mitogenome dataset = 10,810 bp concatenated protein-coding genes (ND6 excluded); 319-bp control region analysed separately; BEAST by codon position | not described |
+| Morin et al. 2010, *Genome Res.* | killer whale, 139 mitogenomes | whole mitogenome, unpartitioned (HKY, relaxed clock); control-region divergence ≥50% higher than whole mitogenome (data not shown) | unreliable homopolymer runs fixed at set lengths; two gappy haplotypes excluded |
+| Foote et al. 2011, *PLoS ONE* | killer whale, same mitogenomes | partitioned mitogenome (abstract only; whether the control region was a partition not confirmed) | not checked |
+| Morin et al. 2015, *Mol. Ecol.* | killer whale, >450 samples | trees on 13 protein-coding + 2 rRNA genes; coalescent dating on third codon positions only (2 PartitionFinder subsets) | alignment checked visually in Geneious; indels verified in BAM files; F_ST from nuclear SNPs |
+
+**Pattern:** every study analyses the control region separately in some form, coding-only datasets are standard for trees and dating, and indels are ignored or excluded. Morin et al. (2023) covers all of these, so it is the framework used here.
+
+References:
+
+- Albertson GR, Alexander A, Archer FI, et al. (2022) Worldwide phylogeography of rough-toothed dolphins (*Steno bredanensis*) provides evidence for subspecies delimitation. *Marine Mammal Science* 38(4): 1371–1397. doi:10.1111/mms.12933
+- Becker MA, Murphy KR, Archer FI, et al. (2024) Common dolphin (*Delphinus delphis*) mitochondrial genomes from Senegal reveal geographic structure across the North Atlantic but provide no support for global long-beaked clade. *Marine Mammal Science* 40(4): e13144. doi:10.1111/mms.13144
+- Foote AD, Morin PA, Durban JW, et al. (2011) Out of the Pacific and back again: insights into the matrilineal history of Pacific killer whale ecotypes. *PLoS ONE* 6(9): e24980. doi:10.1371/journal.pone.0024980
+- Leslie MS, Archer FI, Morin PA (2019) Mitogenomic differentiation in spinner (*Stenella longirostris*) and pantropical spotted dolphins (*S. attenuata*) from the eastern tropical Pacific Ocean. *Marine Mammal Science* 35(2): 522–551. doi:10.1111/mms.12545
+- Morin PA, Archer FI, Foote AD, et al. (2010) Complete mitochondrial genome phylogeographic analysis of killer whales (*Orcinus orca*) indicates multiple species. *Genome Research* 20: 908–916. doi:10.1101/gr.102954.109
+- Morin PA, Parsons KM, Archer FI, et al. (2015) Geographic and temporal dynamics of a global radiation and diversification in the killer whale. *Molecular Ecology* 24: 3964–3979. doi:10.1111/mec.13284
+- Morin PA, Martien KK, Lang AR, Hancock-Hanser BL, Pease VL, Robertson KM, Sattler M, Slikas E, Rosel PE, Baker CS, Taylor BL, Archer FI (2023) Guidelines and quantitative standards for improved cetacean taxonomy using full mitochondrial genomes. *Journal of Heredity* 114(6): 612–624. doi:10.1093/jhered/esad049
+
+
+### 2.7 Building the three datasets; haplotype counts (1 Dec 2026)
+
+**Script** `scripts/mtDNA_04_datasets.py` (Python 3 standard library), run by NV on SEDNA:
+
+```bash
+python3 mtDNA_04_datasets.py \
+  /scratch2/nvollmer/analysis/mtDNA/Stenella_all190_mafft_edited_v1.fasta \
+  /scratch2/nvollmer/analysis/mtDNA/partitions \
+  /scratch2/nvollmer/analysis/mtDNA/datasets
+```
+
+- The control-region start is read from `column_partitions.tsv` (not typed in) and checked to run as one block to the end of the alignment.
+- The end of the 500-bp control-region dataset is the column holding reference animal 1Satt003's 500th control-region base.
+- Haplotypes ignoring indels: every column with a gap in any sequence of the set is dropped, then identical strings are one haplotype. Ambiguity codes are counted.
+
+**Result:**
+
+- Control region starts at column 15,474, as in 2.5.
+- 1Satt003's 500th control-region base is at **column 15,975**, so the CR500 dataset is columns **15,474–15,975 (502 columns, including 2 gap columns in 1Satt003)**. This completes the open item in 2.6.
+- Outputs in `/scratch2/nvollmer/analysis/mtDNA/datasets/`:
+  - `Stenella_all190_mafft_edited_v1_complete.fasta` (1–16,392)
+  - `Stenella_all190_mafft_edited_v1_coding.fasta` (1–15,473)
+  - `Stenella_all190_mafft_edited_v1_CR500.fasta` (15,474–15,975)
+  - `datasets_report.txt`
+
+| Set | Dataset | n | Columns used | Gap columns dropped | Ambiguous bases | Haplotypes | Singleton haplotypes | *h* |
+|---|---|---|---|---|---|---|---|---|
+| all 190 | complete | 190 | 16,381 | 11 | 0 | 136 | 104 | 0.9950 |
+| all 190 | coding | 190 | 15,470 | 3 | 0 | 125 | 95 | 0.9920 |
+| all 190 | CR500 | 190 | 497 | 5 | 0 | 47 | 30 | 0.9084 |
+
+**Notes:**
+
+- **No ambiguity codes** in any sequence, so ignoring indels is the only decision affecting haplotype counts; nothing else needs deciding.
+- **Gap columns are consistent:** the 11 gap columns of the master alignment (2.4) split as 3 in the coding region and 8 in the control region (5 within the first 500 bp, 3 beyond).
+- **Haplotype diversity is very high**, as in Becker et al. (2024): with complete mitogenomes, 136 haplotypes among 190 animals, 104 of them seen only once. Haplotype-frequency statistics (frequency-based F_ST, exact tests) will have little power. **ΦST and dA will carry the inference**, as decided in 2.6. The control region alone is less variable (47 haplotypes, *h* = 0.91), as expected for a 500-bp fragment.
+- The counts above are for **all 190 sequences** (all species and groups together), a first check only. The final 154 are below.
+
+**Final 154 *S. attenuata* (GoM + ATL).** The ID list was made from the nuclear BAM list, so the mtDNA and nuclear analyses use the same animals:
+
+- Source: `/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/bcf/Satt_GOMxATL_154.txt` (154 BAM paths; no newline after the last line, so `wc -l` reports 153).
+- Cross-checked: after stripping the path and `_clipped_realigned.bam`, the 154 IDs are exactly the 159 *S. attenuata* minus the 4 Pacific animals (1Satt003–1Satt006) and the duplicate 8Satt132 (Step 1.1). No extras, none missing, no duplicates.
+- IDs written to `/scratch2/nvollmer/analysis/mtDNA/datasets/Satt_GOMxATL_154_IDs.txt` (154 lines), with Windows line endings removed:
+
+```bash
+awk '{sub(/.*\//,""); sub(/_clipped_realigned\.bam.*/,""); gsub(/\r/,""); print}' \
+  /scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/bcf/Satt_GOMxATL_154.txt \
+  > /scratch2/nvollmer/analysis/mtDNA/datasets/Satt_GOMxATL_154_IDs.txt
+
+python3 mtDNA_04_datasets.py \
+  /scratch2/nvollmer/analysis/mtDNA/Stenella_all190_mafft_edited_v1.fasta \
+  /scratch2/nvollmer/analysis/mtDNA/partitions \
+  /scratch2/nvollmer/analysis/mtDNA/datasets \
+  1Satt003 \
+  /scratch2/nvollmer/analysis/mtDNA/datasets/Satt_GOMxATL_154_IDs.txt
+```
+
+The rerun reproduced the all-190 rows and dataset columns exactly, and added:
+
+| Set | Dataset | n | Columns used | Gap columns dropped | Ambiguous bases | Haplotypes | Singleton haplotypes | *h* |
+|---|---|---|---|---|---|---|---|---|
+| final 154 | complete | 154 | 16,384 | 8 | 0 | 106 | 78 | 0.9932 |
+| final 154 | coding | 154 | 15,470 | 3 | 0 | 95 | 69 | 0.9886 |
+| final 154 | CR500 | 154 | 499 | 3 | 0 | 26 | 13 | 0.8722 |
+
+- **Gap columns:** 3 of the 11 alignment gap columns occur only in animals outside the 154. The 3 coding gap columns are all within the 154.
+- **Complete and coding mitogenomes:** 106 haplotypes among 154 animals, 78 of them in one animal only, so about half the animals carry a unique haplotype. As in Becker et al. (2024), haplotype-frequency tests will have little power for these datasets. **ΦST and dA are the main statistics**; frequency-based F_ST is reported for completeness only.
+- **CR500:** 26 haplotypes (13 singletons, *h* = 0.87). Frequency-based tests are more workable here, and this dataset is the one comparable with earlier control-region studies.
+- Sample size per stratum (GoM vs ATL) also limits power and will be stated with each test.
+
+**Verified (2 Dec 2026)** against the Morin et al. (2023) methods (NOAA Institutional Repository PDF, noaa:59594):
+- Coding dataset: "all contiguous rRNA, tRNA, and protein coding sequence, excluding the full control region".
+- Control-region dataset: the first 500 bp of the control region.
+- Complete and coding results differed minimally (their Supplementary Figs. S1, S2).
+- Haplotypes: strataG `labelHaplotypes`, ignoring indels; indels inspected visually.
+- Strata: only those with ≥ 10 sequences.
+- Distances: TN93 in `ape::dist.dna`.
+The paper does not report the number of permutations. (Checked by reading the PDF through a web tool, not in print; quotes are worth a final look when writing.)
+
+## Steps 3 and 6: diversity and Gulf of Mexico vs Atlantic tests (final 154)
+
+### 3.1 Settings (decided 2 Dec 2026, before running)
+
+- **Where:** R on NV's PC with strataG 2.5.5 (installed from `https://zkamvar.r-universe.dev`; not on CRAN). The data are small (three FASTAs, 154 sequences), so SEDNA isn't needed. strataG is the package used by Morin et al. (2023) and Leslie et al. (2019).
+- **Script:** `scripts/mtDNA_05_GoM_vs_ATL_strataG.R`. Inputs copied to `G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/mtDNA/Analyses/strataG/`: the three dataset FASTAs (2.7), `Satt_GOMxATL_154_IDs.txt` and `Satt_GOMxATL_154_strata.csv`.
+- **Strata:** `Satt_GOMxATL_154_strata.csv` (id, region) was made from `METADATA_GreenCanyon_WGS.xlsx` (`General Location`): **145 GoM, 9 ATL**. The ATL animals are 7Satt012–7Satt016, 7Satt023, 7Satt024, Satt006 and Satt008. (The file was first named `Satt154_strata.csv` and renamed because a name like Satt154 could be mistaken for a lab ID.)
+- **Satt014 kept as GoM.** It is a Key West stranding (24.56 N, 81.73 W), on the Gulf/Atlantic boundary; metadata `General Location` = Gulf of Mexico. Its mitogenome is identical to four GoM animals (32Satt005, 522-02, 8Satt041, 8Satt092) and 1–2 differences from several more; the nearest ATL animal differs at 5 sites (exploratory distance tables from the unedited alignment; the edit affected only *S. longirostris*). ATL animals do not form their own lineage (7 in A1, 2 in A2, as GoM animals), and only 9 ATL animals were sampled, so this is consistency with the label, not strong evidence. Decision: GoM, no sensitivity run.
+- **Settings and their sources:**
+
+| Setting | Value | Source |
+|---|---|---|
+| Datasets | complete (main), coding, CR500 | Morin et al. 2023 (decision 4) |
+| Haplotypes | `labelHaplotypes(use.indels = FALSE)` | Morin et al. 2023 (decision 5) |
+| Distance model for ΦST, π, dA | TN93 (`ape::dist.dna`) | Morin et al. 2023: model tests chose HKY/GTR; TN93 was the most similar model available in `dist.dna`. (An earlier draft used raw p-distance, chosen without checking Morin; corrected before running.) |
+| Gaps in distances | columns with a gap among the haplotype sequences dropped (`dist.dna` default, `pairwise.deletion = FALSE`) | consistent with ignoring indels |
+| Statistics | ΦST, F~ST~, χ², dA, fixed differences (`count.indels = FALSE`); h and π per region | Morin et al. 2023 (minus PD) |
+| PD (diagnosability) | not computed | NV, 2 Dec: built for taxonomic decisions, not this question |
+| Permutations | 10,000, `set.seed(20261202)` | our choice; Morin et al. 2023 do not report a number |
+
+- **Departures from Morin et al. (2023), to state in the paper:**
+  - **ATL n = 9.** Morin et al. analysed only strata with ≥ 10 sequences. The test is run anyway because this is a population-structure question, not a taxonomic one; ATL results are low-power and presented as such.
+  - **F~ST~ definition.** Morin et al. report Weir & Cockerham (1984) F~ST~. In strataG 2.5.5, haploid F~ST~ is ΦST with all haplotype distances set to 1, which is not Weir & Cockerham. State the version and definition used. ΦST and dA carry the inference (2.7).
+
+### 3.2 Results (run by NV, 2 Dec 2026; strataG 2.5.5, ape 5.8.1)
+
+Outputs in the strataG folder: `Step3_diversity_by_region.csv`, `Step3_differentiation.csv`, `Step3_dA.csv`, `Step3_fixed_differences.csv`, `Step3_sessionInfo.txt`.
+
+**Check:** strataG haplotype counts (106 / 95 / 26) equal those from `mtDNA_04_datasets.py` (2.7), computed independently, so both methods of ignoring indels agree.
+
+**Diversity:**
+
+| Dataset | Region | n | Haplotypes | *h* | π |
+|---|---|---|---|---|---|
+| complete | GoM | 145 | 99 | 0.9928 | 0.002216 |
+| complete | ATL | 9 | 9 | 1.0000 | 0.001990 |
+| complete | all | 154 | 106 | 0.9932 | 0.002200 |
+| coding | GoM | 145 | 88 | 0.9876 | 0.002015 |
+| coding | ATL | 9 | 9 | 1.0000 | 0.001728 |
+| coding | all | 154 | 95 | 0.9886 | 0.001996 |
+| CR500 | GoM | 145 | 23 | 0.8694 | 0.008088 |
+| CR500 | ATL | 9 | 6 | 0.8889 | 0.010326 |
+| CR500 | all | 154 | 26 | 0.8722 | 0.008186 |
+
+**Differentiation** (10,000 permutations, TN93):
+
+| Dataset | ΦST (p) | F~ST~ (p) | χ² (p) | dA | Mean between-region distance | Fixed differences |
+|---|---|---|---|---|---|---|
+| complete | −0.0328 (0.670) | 0.00014 (0.372) | 128.3 (0.089) | −0.0000286 | 0.002074 | 0 |
+| coding | −0.0305 (0.560) | 0.0030 (0.294) | 128.3 (0.033) | −0.0000195 | 0.001852 | 0 |
+| CR500 | −0.0507 (0.853) | 0.0173 (0.223) | 55.1 (0.029) | −0.000289 | 0.008917 | 0 |
+
+**Interpretation:**
+
+- **No matrilineal differentiation between the GoM and ATL samples.** ΦST is negative and non-significant in all three datasets, dA is effectively zero (slightly negative: ATL sequences are no more different from GoM sequences than GoM sequences are from each other), and there are no fixed differences. Haplotype diversity and π are similar in both regions.
+- **The coding and complete results agree,** as Morin et al. (2023) found in general.
+- **χ² p ≈ 0.03 (coding, CR500) is not taken as evidence of structure:**
+  - χ² measures haplotype-frequency heterogeneity. With most haplotypes in one animal (2.7) and all 9 ATL complete/coding haplotypes unique, the table is dominated by singletons, and the statistic largely reflects ATL having haplotypes not sampled in the GoM. That is expected for a small sample from a highly diverse population, even without structure.
+  - Nine tests are reported here (3 datasets × 3 statistics). p ≈ 0.03 does not survive a correction for multiple tests (Bonferroni α = 0.0056).
+  - The sequence-based statistics (ΦST, dA), which Morin et al. and Becker et al. favour for this kind of data, show nothing.
+  - **Update 2 Dec (3.3):** a direct test of this explanation found that ATL carries somewhat *more* private haplotypes than 9 randomly drawn animals do (p = 0.03–0.09). So "sampling alone" does not fully explain the χ² result; see 3.3.
+- **Power is limited** by ATL n = 9 (below the n ≥ 10 of Morin et al. 2023). These results mean no differentiation was detected, not that there is none.
+- **For the sex-biased-dispersal question:** the nuclear data show one panmictic GoM + ATL population, and the mtDNA likewise shows no GoM–ATL differentiation, so there is no sign of female philopatry at this scale. Whether a modest difference could have been detected with n = 9 is an open question.
+
+### 3.3 Exact test, rarefied richness, private haplotypes (run by NV, 2 Dec 2026)
+
+**Script** `scripts/mtDNA_09_haplotype_tests.R` (R on NV's PC; same inputs and haplotype definition as 3.2; seed 20261202):
+- Exact test of haplotype-frequency differentiation: Monte Carlo Fisher's exact test, 100,000 simulations (Raymond & Rousset 1995).
+- Rarefied haplotype richness: expected haplotypes in 9 GoM animals (Hurlbert 1971).
+- Private haplotypes against a sampling null: 10,000 random draws of 9 of the 154, regardless of region, counting how many of their haplotypes are absent from the other 145.
+
+| Dataset | Haplotypes | Exact test p | ATL haplotypes (n = 9) | GoM rarefied to 9 | Private ATL | Private GoM | Shared | Null private (mean; 95%) | p (ATL private ≥ observed) |
+|---|---|---|---|---|---|---|---|---|---|
+| complete | 106 | 0.129 | 9 | 8.75 | 7 | 97 | 2 | 4.61; 2–7 | 0.094 |
+| coding | 95 | 0.038 | 9 | 8.58 | 7 | 86 | 2 | 4.07; 1–7 | 0.045 |
+| CR500 | 26 | 0.060 | 6 | 5.77 | 3 | 20 | 3 | 0.77; 0–3 | 0.031 |
+
+**Interpretation:**
+- **Haplotype richness is the same** in both regions at equal sample size (ATL 9 vs GoM 8.75 for the complete mitogenome; 6 vs 5.77 for CR500).
+- **There is a weak, inconsistent haplotype-frequency signal.**
+  - The exact test agrees with χ² (3.2): p = 0.04 (coding), 0.06 (CR500), 0.13 (complete).
+  - ATL animals carry more haplotypes not seen in the GoM than 9 random animals would (p = 0.03–0.09), at the upper edge of the null range.
+  - **This corrects the 3.2 interpretation**, which attributed the χ² result to sampling alone.
+  - Not one of these p-values survives correction for the number of tests, but they point the same way.
+- **The sequence-based statistics show nothing** (ΦST < 0, dA ≈ 0; 3.2). So the ATL-only haplotypes are not divergent lineages: they sit among GoM haplotypes (all ATL animals in lineages A1/A2, 3.1). Any difference is in which closely related haplotypes are sampled, not in maternal lineages.
+- **Possible sampling-design explanation, not yet tested.** Many GoM animals were biopsied in groups on the same day (e.g. the July 2009 animals), and group members can share matrilines. That makes GoM haplotypes more often shared within the GoM sample. The ATL animals were collected one at a time across years (1995–2016) and sites. The null used here draws from a pool dominated by group-sampled GoM animals, so it may understate how many "private" haplotypes 9 independently sampled animals would carry. **To test:** repeat the null drawing GoM animals from different sampling events (one per date or group).
+- **Current reading:** no divergence between GoM and ATL matrilines; a weak difference in haplotype frequencies that may reflect limited female dispersal *or* group sampling in the GoM. To be resolved by the sampling-event test and the power analysis, and to be stated cautiously in the paper.
+
+### 3.4 Group-sampling check: collection date as sampling event (run by NV, 2 Dec 2026)
+
+**Script** `scripts/mtDNA_10_private_haps_by_date.R`; input `Satt_GOMxATL_154_strata_dates.csv` (dates from `METADATA_GreenCanyon_WGS.xlsx`, none missing). Sampling event = collection date (NV). Dates:
+- GoM: 145 animals on 83 dates (up to 10 per date; 33 dates with > 1).
+- ATL: 9 animals on 7 dates (3 on 2016-08-18).
+- No date is shared between regions.
+
+Settings: 1,000 thinnings; 2,000 simulations per exact test; 500 null draws per thinning; seed 20261202 (our choices).
+
+**A. Do animals sampled on the same date share haplotypes more often? (GoM pairs)**
+
+| Dataset | Same-date pairs | Share a haplotype | Different-date pairs | Share a haplotype | Fisher p |
+|---|---|---|---|---|---|
+| complete | 130 | 2.3% | 10,310 | 0.70% | 0.067 |
+| coding | 130 | 3.1% | 10,310 | 1.2% | 0.077 |
+| CR500 | 130 | 13.1% | 10,310 | 13.1% | 1.00 |
+
+**B. Tests repeated with one random animal per collection date** (≈ 90 animals: 83 GoM, 7 ATL):
+
+| Dataset | Exact test p (median) | Thinnings with exact p < 0.05 | ATL private (median) | Null private (mean) | Private p (median) | Thinnings with private p < 0.05 |
+|---|---|---|---|---|---|---|
+| complete | 0.246 | 0% | 6 | 4.52 | 0.299 | 0% |
+| coding | 0.115 | 7.9% | 6 | 3.93 | 0.160 | 1.7% |
+| CR500 | 0.050 | 51% | 3 | 0.85 | 0.036 | 77% |
+
+**Interpretation:**
+- **Group sampling is real for the complete and coding mitogenomes.** Animals biopsied on the same day share an identical mitogenome about three times as often as animals from different days (2.3% vs 0.7%; 3.1% vs 1.2%). The p ≈ 0.07 is weak, but the effect is consistent.
+- **Once each sampling day counts once, the complete and coding signals disappear.** Median exact p = 0.25 and 0.12; the private-haplotype excess is gone (p = 0.30 and 0.16; almost never < 0.05). The 3.3 signal in these datasets was a group-sampling artefact.
+- **The control-region (CR500) signal persists.**
+  - There is no same-day effect for CR500 (13% sharing either way), because its 26 haplotypes are mostly common.
+  - After thinning, ATL still carries 3 CR500 haplotypes absent from the GoM against about 0.85 expected (median p = 0.036; p < 0.05 in 77% of thinnings). The exact test is borderline (median p = 0.05).
+  - CR500 is also the dataset where frequency-based tests have the most power (2.7), so this is not dismissed.
+- **Still no divergence:** CR500 ΦST is −0.05 and dA ≈ 0 (3.2). The ATL-only CR haplotypes are close to GoM haplotypes.
+- **Current reading:** the GoM and ATL samples share the same maternal lineages, with no sequence divergence. Their control-region haplotype frequencies differ weakly, driven by 3 ATL haplotypes not found in the GoM. This is consistent with somewhat restricted female movement between the regions, but rests on 7–9 ATL animals.
+- **Next checks:**
+  - which ATL animals carry the 3 private CR500 haplotypes, how far each is from the nearest GoM haplotype, and whether the differing sites look like real variants (not sequencing or assembly errors in the control region);
+  - the power analysis.
+
+### 3.5 The ATL-private control-region haplotypes (2 Dec 2026)
+
+**Script** `scripts/mtDNA_11_ATL_private_CR.R` (base R, no packages). Run by Claude, with NV's agreement, on Claude's local copy of the alignment made before the Geneious edit (CR500 columns 15,474–15,975). The edit changed only *S. longirostris*, so for the 154 animals this local file contains exactly the same sequences as NV's `Stenella_all190_mafft_edited_v1_CR500.fasta`. The animals themselves differ: 26 control-region haplotypes among the 154. Check: 499 of 502 columns used (no gap in any of the 154) and 26 haplotypes, matching strataG (3.2). The script can be rerun unchanged on NV's PC.
+
+| Haplotype | ATL carrier | Nearest GoM haplotype(s) | Differences | Sites (alignment column: ATL/GoM base) | Homopolymer run at site | Same base in other mitogenomes (of 190) |
+|---|---|---|---|---|---|---|
+| CR10 | 7Satt024 (stranding, Hollywood Beach FL, 1995-06-12) | CR9 (8 GoM), CR18 (1 GoM) | 1 | 15842 T/C (vs CR18); 15862 A/G (vs CR9) | 1 | 42; 170 |
+| CR26 | Satt006 (stranding, Folly Beach SC, 2004-09-12) | CR7 (9 GoM), CR12 (2 GoM) | 1 | 15746 T/C (vs CR7); 15775 A/G (vs CR12) | 2; 1 | 4; 15 |
+| CR8 | 7Satt016 (biopsy, 2013-08-21) | CR6 (33 GoM), CR7 (9 GoM), CR12 (2 GoM) | 2 | combinations of 15746 T/C, 15775 A/G, 15863 T/C | 1–2 | 4; 15; 116 |
+
+**Interpretation:**
+- Each ATL-private CR500 haplotype is carried by a single animal and is 1–2 substitutions from a GoM haplotype.
+- **Real sequence, not error:**
+  - every difference is a transition;
+  - none is in a homopolymer run (runs of 1–2);
+  - every ATL base also occurs in other mitogenomes (4–170 of 190, GoM animals included).
+
+  These are known polymorphisms in combinations not sampled in the GoM.
+- So the CR500 frequency signal (3.4) comes down to three individual ATL animals carrying near-identical variants of GoM haplotypes. The control region is prone to repeated mutation at the same sites, and two of the three animals are strandings.
+- **Overall Gulf vs Atlantic mtDNA reading:**
+  - no divergence (ΦST < 0, dA ≈ 0, no fixed differences, shared lineages);
+  - the complete/coding frequency signal is explained by group sampling (3.4);
+  - a slight control-region frequency difference remains, carried by single animals with near-identical haplotypes.
+
+  Consistent with the nuclear panmixia. To be qualified by the power analysis.
+- **7Satt016** (the ATL male intermediate on the nuclear PC1; `Satt_WGS_autosomal_reruns.qmd`) carries one of these haplotypes. Its base at 15775 (A) is also carried by the Pacific animals 1Satt004 and 1Satt005, and by GoM animals (e.g. 528-01, 8Satt061). On its own this means little: its lineage is A1, and the variant occurs in the GoM. Noted for the 7Satt016 NGSadmix test.
+
+**To do (decided 2 Dec 2026): power analysis.** Reviewers are likely to question conclusions resting on 9 ATL animals. Plan: simulate populations with known levels of differentiation at the real sample sizes (145 GoM, 9 ATL) and sequence lengths, then ask how often ΦST and dA detect it. Morin et al. (2023) simulated mitogenomes with fastsimcoal; strataG has wrappers for it. Report the smallest differentiation detectable with reasonable power (e.g. 80%). The same 9 ATL animals underlie the nuclear GoM–ATL comparison, so consider the nuclear side too.
+
+**Power analysis design (decided by NV, 2 Dec 2026).** Morin et al. (2023) simulated mitogenomes in fastsimcoal2 (v2.6) with an ancestral population of 2N that splits into two populations of N, with migration m afterwards. They used 16,400 bp (mitogenome) and 500 bp (control region) and 20 animals per stratum. They used the simulations to interpret dA and percent diagnosability, **not as a power analysis** (no sample-size sweep). The same model is used here for power.
+
+| # | Choice | Decision |
+|---|---|---|
+| 1 | Simulator | fastsimcoal2 2.7.0.9 (SEDNA module `bio/fastsimcoal/2.7.0.9`), as Morin et al. |
+| 2 | Model | Morin's two-population model, two versions: (a) long-standing populations with migration, N·m = 25, 12, 6, 3, 2, 1, 0.5, 0.25 (split at 20N generations); (b) recent split, no gene flow, T/N = 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5; plus a null (one population) to check the false-positive rate |
+| 3 | Diversity | N = 5,000 haploid females per population; μ set so that 2Nμ = observed π (complete 0.0022 → μ = 2.2 × 10⁻⁷; CR500 0.0082 → 8.2 × 10⁻⁷ per site per generation); 90% of mutations transitions. No rate variation among sites (fastsimcoal DNA model), so CR500 homoplasy is under-represented, which could make CR500 power slightly optimistic. |
+| 4 | Sample sizes | 145 GoM + 9 ATL (real), plus 20 and 50 ATL for comparison |
+| 5 | Datasets | complete (16,384 gap-free bp) and CR500 (499 bp) |
+| 6 | Tests | ΦST (AMOVA, TN93) and χ² (haplotype × region), permutation tests, 1,000 permutations, α = 0.05. Frequency-based F_ST dropped: strataG's haploid F_ST cannot be reproduced exactly; χ² is the frequency test that came closest to significance on the real data. |
+| 7 | Replicates | 200 per scenario; true ΦST per scenario from 50 large-sample replicates (300 + 300) |
+| 8 | Result | power vs true ΦST; smallest ΦST detected with 80% power |
+
+**Scripts:**
+- `scripts/mtDNA_17_power.py` (v1).
+  - Mode `validate`, run first:
+    - recomputes ΦST and χ² on the real 154 and requires strataG's values (−0.0328 / 128.3 complete; −0.0507 / 55.1 CR500), or the run fails;
+    - runs a fastsimcoal2 smoke test of the null, migration and split models.
+  - Mode `simulate`: one array task per dataset × ATL sample size.
+- `scripts/mtDNA_17_power.sh`: array 1–6, standard partition, 2 CPUs, 8 GB. Output in `/scratch2/nvollmer/analysis/mtDNA/power/`.
+
+**Tested in Claude's workspace before sending** (fastsimcoal itself not available there):
+- TN93 matches a slow reference implementation exactly;
+- ΦST matches an explicit AMOVA calculation;
+- the null false-positive rate is about 5%;
+- the Arlequin parser and parameter files check out.
+
+Timing: about 0.4 s per complete-mitogenome replicate, about 1 h per array task.
+
+Python environment: `python-3.13.1` has no numpy (validation failed at import, 2 Dec), so the shared `matplotlib-3.10.8` env is used.
+
+```{python}
+#| eval: false
+#!/usr/bin/env python3
+"""
+Build the three analysis datasets (decision 4, Morin et al. 2023) from the master alignment,
+and count haplotypes ignoring indels (decision 5).
+
+  complete  : columns 1-16,392
+  coding    : columns 1 .. (first control-region column - 1)          [expected 1-15,473]
+  CR500     : first control-region column .. column of reference animal's 500th control-region base
+
+Control-region start is read from partitions/column_partitions.tsv (made by mtDNA_03_partitions.py),
+not typed in, and checked: every column from there to the end must be "control_region".
+
+Haplotypes ignoring indels: every column with a gap in ANY sequence of the set is dropped, then identical
+strings = same haplotype. Ambiguity codes (anything other than A/C/G/T/-) are reported; if any exist,
+the haplotype count is flagged as needing a decision on how to treat them.
+
+Usage:
+  python3 mtDNA_04_datasets.py <alignment.fasta> <partitions_dir> <out_dir> [reference_ID] [ids_subset.txt]
+  reference_ID defaults to 1Satt003. ids_subset.txt (optional): one ID per line; haplotypes are also
+  counted for that subset (e.g. the final 154).
+Python 3 standard library only.
+"""
+import sys, os, collections
+
+aln_file, part_dir, out_dir = sys.argv[1:4]
+ref = sys.argv[4] if len(sys.argv) > 4 else "1Satt003"
+subset_file = sys.argv[5] if len(sys.argv) > 5 else None
+os.makedirs(out_dir, exist_ok=True)
+
+# ---------- read alignment (strip Windows line endings) ----------
+aln, order, cur = {}, [], None
+with open(aln_file) as fh:
+    for line in fh:
+        line = line.rstrip("\r\n")
+        if line.startswith(">"):
+            cur = line[1:].split()[0]; order.append(cur); aln[cur] = []
+        elif cur:
+            aln[cur].append(line.strip().upper())
+aln = {k: "".join(v) for k, v in aln.items()}
+L = {len(s) for s in aln.values()}
+assert len(L) == 1, f"sequences differ in length: {L}"
+L = L.pop()
+assert ref in aln, f"reference {ref} not in alignment"
+
+# ---------- control-region start from the partition table ----------
+part = {}
+with open(os.path.join(part_dir, "column_partitions.tsv")) as fh:
+    next(fh)
+    for line in fh:
+        c, p, *_ = line.rstrip("\r\n").split("\t")
+        part[int(c)] = p
+assert len(part) == L, f"partition table has {len(part)} columns, alignment {L}"
+cr_cols = [c for c in range(1, L + 1) if part[c] == "control_region"]
+cr_start = cr_cols[0]
+assert cr_cols == list(range(cr_start, L + 1)), "control region is not one block running to the alignment end"
+
+# ---------- 500th control-region base of the reference ----------
+n, cr500_end = 0, None
+for c in range(cr_start, L + 1):
+    if aln[ref][c - 1] != "-":
+        n += 1
+        if n == 500:
+            cr500_end = c; break
+assert cr500_end, f"{ref} has fewer than 500 control-region bases"
+
+sets = {"complete": (1, L), "coding": (1, cr_start - 1), "CR500": (cr_start, cr500_end)}
+
+# ---------- write datasets ----------
+base = os.path.splitext(os.path.basename(aln_file))[0]
+for name, (a, b) in sets.items():
+    with open(os.path.join(out_dir, f"{base}_{name}.fasta"), "w") as fh:
+        for k in order:
+            fh.write(f">{k}\n{aln[k][a-1:b]}\n")
+
+# ---------- haplotypes ignoring indels ----------
+def haplotypes(ids, a, b):
+    seqs = [aln[k][a-1:b] for k in ids]
+    keep = [i for i in range(b - a + 1) if all(s[i] != "-" for s in seqs)]
+    amb = sum(1 for s in seqs for i in keep if s[i] not in "ACGT")
+    strs = ["".join(s[i] for i in keep) for s in seqs]
+    counts = collections.Counter(strs)
+    nn = len(ids)
+    h = (nn / (nn - 1)) * (1 - sum((v / nn) ** 2 for v in counts.values())) if nn > 1 else float("nan")
+    singletons = sum(1 for v in counts.values() if v == 1)
+    return len(keep), (b - a + 1) - len(keep), amb, len(counts), singletons, h
+
+groups = {"all": order}
+if subset_file:
+    with open(subset_file) as fh:
+        sub = [l.strip() for l in fh if l.strip()]
+    missing = [x for x in sub if x not in aln]
+    assert not missing, f"subset IDs not in alignment: {missing}"
+    groups[os.path.basename(subset_file)] = sub
+
+with open(os.path.join(out_dir, "datasets_report.txt"), "w") as fh:
+    def w(x=""): print(x); fh.write(x + "\n")
+    w(f"alignment: {aln_file}  ({len(aln)} sequences x {L} columns); reference: {ref}")
+    w(f"control region starts at column {cr_start} (from column_partitions.tsv)")
+    w(f"{ref}: 500th control-region base is at column {cr500_end} "
+      f"({cr500_end - cr_start + 1} columns, {sum(1 for c in range(cr_start, cr500_end+1) if aln[ref][c-1] == '-')} gap(s) in {ref})")
+    for name, (a, b) in sets.items():
+        w(f"dataset {name:8s}: columns {a}-{b} ({b - a + 1} columns) -> {base}_{name}.fasta")
+    w()
+    w("haplotypes ignoring indels (columns with a gap in any sequence of the set dropped):")
+    w("set\tdataset\tn\tcolumns_used\tgap_columns_dropped\tambiguous_bases\thaplotypes\tsingleton_haplotypes\th")
+    for g, ids in groups.items():
+        for name, (a, b) in sets.items():
+            used, dropped, amb, nh, single, h = haplotypes(ids, a, b)
+            flag = "  <- ambiguity codes present: decide how to treat before trusting this count" if amb else ""
+            w(f"{g}\t{name}\t{len(ids)}\t{used}\t{dropped}\t{amb}\t{nh}\t{single}\t{h:.4f}{flag}")
+```
+
+
+## Step 4: phylogeny (IQ-TREE)
+
+### 4.1 Design (decided 2 Dec 2026)
+
+- **Sequences (179):**
+  - the final 154 and the 4 Pacific *S. attenuata*
+  - 16 *S. frontalis* and 2 *S. longirostris*
+  - 3 Stenoninae outgroups
+
+  Hybrids and the duplicate 8Satt132 are excluded (2.1). List: `tree_ids_179.txt`.
+- **Outgroups: Stenoninae, from Cunha et al. (2011).**
+  - Reason: Stenella (and Tursiops) are not monophyletic in mitogenome studies, and the Delphininae radiated rapidly, so *S. longirostris* is not a safe root. Complete-mitogenome analyses place *Steno* + *Sotalia* (Stenoninae) as sister to the Delphininae (Cunha et al. 2011; Vilstrup et al. 2011).
+  - Accessions: JF681038.1 *Steno bredanensis* (16,386 bp), JF681039.1 *Sotalia guianensis* (16,387 bp), JF681040.1 *Sotalia fluviatilis* (16,385 bp).
+  - All three are complete including the control region, and start at trnF like the MitoPilot sequences.
+  - All three carry GenBank's "UNVERIFIED" flag (annotation not verified by GenBank). Report this in the methods.
+  - Ambiguity codes: 2, 6 and 14.
+  - Downloaded by NV as `outgroups_Cunha2011.fasta`. The file had Windows line endings, stripped by the script.
+- **Datasets (decision 4):**
+  - **coding** (main tree): columns 1–15,473; 6 partitions.
+  - **complete** (comparison): columns 1–16,392; the control region as a 7th partition.
+- **Settings (IQ-TREE, `scripts/mtDNA_08_iqtree.sh`):**
+  - partitioned with linked branch lengths and per-partition rates (`-p`)
+  - ModelFinder with partition merging, BIC (`-m MFP+MERGE`; as Becker et al. 2024)
+  - ultrafast bootstrap with NNI refinement (`-B 1000 -bnni`) and SH-aLRT (`-alrt 1000`); a branch is considered well supported at UFBoot ≥ 95 and SH-aLRT ≥ 80
+  - rooted on the three outgroups (`-o`)
+  - `--seed 20261202`
+- **IQ-TREE install:** not on SEDNA as a module, so installed in a user conda env: `conda create -n iqtree -c conda-forge -c bioconda iqtree -y` → **IQ-TREE 3.1.4** (`iqtree3`, built Sep 29 2026).
+
+### 4.2 Inputs (run by NV, 2 Dec 2026)
+
+**Adding the outgroups** (`scripts/mtDNA_07_add_outgroups.sh`): `mafft --add --keeplength --mapout` (MAFFT v7.526) onto `Stenella_all190_mafft_edited_v1.fasta`, giving `tree/Stenella_all190_plus3outgroups.fasta`. `--keeplength` keeps every existing column, so partitions and column numbers are unchanged. The population-genetic master alignment is not modified.
+
+- Result: 193 sequences, all 16,392 columns; the 190 original rows unchanged (190 of 190).
+- Outgroup bases dropped as insertions relative to the alignment: 4 in total, per the `.map` file and the base counts:
+  - JF681038.1: 2 (16,384 of 16,386 placed)
+  - JF681039.1: 0 (16,387 placed)
+  - JF681040.1: 2 (16,383 of 16,385 placed)
+- Positions, from an identical test run on the pre-edit alignment: *Steno* 1605 and 1700, *S. fluviatilis* 1699 (rRNA region) and 10403 (a protein-coding gene). One base per site in an outgroup has no meaningful effect.
+- MAFFT's own summary line says "3 letters were DELETED", which disagrees with its `.map` file and the base counts; the counts are taken as correct.
+- Divergence in the coding region, from the test run: outgroups vs 1Satt003 5.6–6.0%; *S. frontalis* and *S. longirostris* vs 1Satt003 about 3.1%.
+
+**Tree inputs** (`scripts/mtDNA_06_tree_inputs.py`):
+
+| Dataset | Sequences | Columns | Partitions (columns) |
+|---|---|---|---|
+| coding | 179 | 15,473 | PCG_pos1 (3,784), PCG_pos2 (3,783), PCG_pos3 (3,780), rRNA (2,551), tRNA (1,514), intergenic (61) |
+| complete | 179 | 16,392 | the same plus control_region (919) |
+
+Every column is in exactly one partition (checked by the script). Outputs in `/scratch2/nvollmer/analysis/mtDNA/tree/`: `tree179_coding.fasta`, `tree179_complete.fasta`, `partitions_coding.nex`, `partitions_complete.nex`.
+
+**Run:** job 211074 (array 1 = coding, 2 = complete), submitted 2 Dec 2026 ~09:56 CST; 8 CPUs, 16 GB each. Both tasks finished with exit status 0, in under 6 minutes of wall-clock time each. Outputs in `tree/`: `iqtree_{coding,complete}.{iqtree,treefile,contree,log,best_model.nex,...}`.
+
+### 4.3 Results (reviewed 2 Dec 2026)
+
+**Data:**
+
+| | Coding | Complete |
+|---|---|---|
+| Parsimony-informative / singleton / constant sites | 1,456 / 619 / 13,398 | 1,550 / 650 / 14,192 |
+| Identical sequences set aside during the search (added back at the end) | 32 | 20 |
+
+- All 179 sequences passed IQ-TREE's composition test.
+
+**Partitioning and models** (ModelFinder, BIC, with merging):
+
+| Dataset | Partitions after merging | Models |
+|---|---|---|
+| coding | 6 → 3 | PCG_pos1+rRNA+tRNA: TN+F+I+G4; PCG_pos2: TPM3u+F+I; PCG_pos3+intergenic: TIM3+F+I |
+| complete | 7 → 5 | PCG_pos1+rRNA+tRNA: TN+F+I; PCG_pos2: TPM3u+F+I; PCG_pos3: TIM3+F+I; control_region: HKY+F+R3; intergenic: K2P+I |
+
+**"Parameters at boundary" warnings:**
+- *Coding tree:* the warning appears only in the preliminary GTR+I+G fits; the final model optimisation has none. The coding tree is the main one and is unaffected.
+- *Complete tree:* two final parameters are at a boundary:
+  - the PCG_pos3 TIM3 transition rate is at IQ-TREE's upper limit (100), reflecting the very high transition:transversion ratio at third positions;
+  - one of the three control-region rate categories (R3) has rate ≈ 0, which acts like a proportion of invariable sites.
+
+  Both mainly affect branch-length estimates, not topology, and the topology matches the coding tree for all supported clades. Noted, not acted on.
+
+**Topology** (support = SH-aLRT / UFBoot; well supported = ≥ 80 / ≥ 95). Coding and complete agree on every supported clade:
+
+| Clade | Coding | Complete | Members |
+|---|---|---|---|
+| Stenella (all three species), vs Stenoninae outgroups | 100/100 | 100/100 | root as expected; *Steno* + *Sotalia* outgroups |
+| *S. frontalis* + *S. longirostris* | 99.3/100 | 99.7/100 | 16 + 2 |
+| all *S. attenuata* | 100/100 | 100/100 | 158 |
+| lineage D | 100/100 | 100/100 | 8Satt095, 8Satt209, 8Satt171, 8Satt204 (all GoM) |
+| A + P (sister to D) | 93.2/96 | 93.8/98 | |
+| lineage P | 100/100 | 100/100 | 32Satt004, 8Satt043b (GoM); 1Satt003, 1Satt004, 1Satt005 (Pacific) |
+| lineage A (A1 + A2) | 100/100 | 100/100 | |
+| A2 | 100/100 | 100/100 | 17 animals, incl. ATL 7Satt023 and 7Satt024 |
+| A1 (+ the 26Satt001/1Satt006 pair) | 99.1/100 | 98.3/99 | the other 132 (incl. Pacific 1Satt006); 7 of the 9 ATL animals |
+
+- **The lineages match the earlier exploratory labels:** A1, A2, P (P1 + P2), D; Pacific 1Satt006 falls in A1, paired with GoM 26Satt001 (96/100).
+- **Within A1 and A2 there is almost no resolution:** 63 (coding) and 68 (complete) near-zero internal branches, and most support values are low. This is the expected star-like pattern of a large population with many closely related haplotypes. It is why the ML and bootstrap-consensus trees differ there (Robinson-Foulds distance 60 and 52).
+- **ATL animals:**
+  - 7 in A1 (7Satt012, 7Satt013, 7Satt014, 7Satt015, 7Satt016, Satt006, Satt008) and 2 in A2 (7Satt023, 7Satt024);
+  - each nests among GoM animals, several with identical or near-identical GoM sequences (e.g. Satt008 identical to 32Satt006 and 99346GOM; 7Satt015 to 8Satt064 and 8Satt100);
+  - there is no ATL clade.
+- **One ATL pair is supported:** **7Satt016 + Satt006** (coding 92.7/88; complete 95.4/96). These are the two animals that carry ATL-private control-region haplotypes sharing the variants at 15746 and 15775 (3.5). So two of the three ATL-private CR500 haplotypes form one small ATL sub-lineage inside A1, nested among GoM haplotypes. This is the main source of the CR500 frequency signal (3.4).
+- **Summary:** the tree agrees with Steps 3 and 6. The GoM and ATL animals share maternal lineages, with ATL animals scattered across A1 and A2 among GoM animals. The only ATL-specific structure is one shallow pair of animals (7Satt016, Satt006), collected in 2013 and 2004.
+
+### 4.4 Figures (2 Dec 2026)
+
+Made by NV in R with ggtree (Bioconductor; installed with `BiocManager::install(c("ggtree", "treeio"))`, using the binary packages).
+- **Main figure:** `scripts/mtDNA_13_tree_figure_collapsed.R` (version 3), giving `Fig_tree_collapsed_coding.pdf` (main) and `Fig_tree_collapsed_complete.pdf` (supplementary).
+  - Rooted on *Steno* + *Sotalia*.
+  - Outgroups, *S. longirostris* and lineages P and D are shown as tips (NV: leave the outgroups uncollapsed).
+  - A1, A2 and *S. frontalis* are drawn as triangles with support and counts: A1 n = 132 (124 GoM, 7 ATL, 1 Pacific); A2 n = 17 (15 GoM, 2 ATL); *S. frontalis* n = 16.
+  - Outgroup branches are shortened for display (marked //; the caption gives the true stem length: coding 0.0375, complete 0.0396).
+  - Triangles: apex at the lineage crown node, length = deepest tip (to scale), height not to scale.
+  - Support is printed at the main nodes.
+  - Version history: version 1 used `ggtree::collapse()`, which drew thin slivers because the lineages are so shallow relative to the outgroups; version 2 draws the triangles directly and shortens the outgroup branches; version 3 wraps the caption onto two lines and adds the A + P support label.
+- **Full-tip trees:** `scripts/mtDNA_12_tree_figure.R` draws all 179 tips (overview) and the 158 *S. attenuata*, with lineages shaded (candidate supplementary figure).
+- **Supplementary haplotype tree:** `scripts/mtDNA_14_tree_supplementary.R`, giving `Fig_tree_supp_haplotypes_{coding,complete}.pdf`.
+  - The 158 *S. attenuata*, cut from the outgroup-rooted tree.
+  - One tip per haplotype: tree distance < 2e-5, substitutions only, so indels are ignored.
+  - Branches with SH-aLRT < 80 or UFBoot < 95 collapsed into polytomies.
+  - Lineages shaded with their support.
+  - Run by NV, 2 Dec 2026:
+
+| Dataset | Haplotypes among the 154 (strataG) | Haplotypes, all 158 | Internal nodes before → after flattening |
+|---|---|---|---|
+| coding | 95 (95) | 99 | 98 → 14 |
+| complete | 106 (106) | 110 | 109 → 19 |
+
+  The tree-based haplotype counts equal strataG's (3.2), an independent check of the haplotype definition. Only 14 (coding) and 19 (complete) internal nodes are supported, which quantifies the star-like structure within lineages.
+  - What the figure shows:
+    - The 9 ATL animals carry 9 haplotypes. 7 are ATL-only and 2 are shared with GoM animals: 7Satt015 (×3: 2 GoM, 1 ATL) and 32Satt006 (×4: 3 GoM, 1 ATL; the ATL carrier is Satt008).
+    - All ATL haplotypes sit inside the A1 or A2 polytomies among GoM haplotypes.
+    - The 7Satt016 + Satt006 pair survives flattening in the complete tree (95.4/96) but not in the coding tree (UFBoot 88).
+    - Pacific 1Satt006 sits with GoM 26Satt001 inside A1.
+  - Version 2 of the script: scale bar label in decimal; lineage labels moved right to clear long tip labels. Version 3: grey lineage shading removed at NV's request; lineages marked by bars and labels only. Version 4: all lineage bars aligned, labels centred on their bars (NV). Version 5 (final): bars removed; lineage name and support printed at each lineage's node (NV). Outgroups deliberately not drawn (rooting comes from them, as the caption says); adding them would also mean showing S. frontalis and S. longirostris. NV: keep S. attenuata-only for now (2 Dec 2026).
+- **Tip groups:** `tree_tips_179.csv`. Colours are the reference categorical palette, checked with the palette validator (passes colour-vision-deficiency separation). Group is also encoded by shape, since several colours have low contrast on white.
+
+
+References: Cunha HA, et al. (2011) Phylogenetic status and timescale for the diversification of *Steno* and *Sotalia* dolphins. *PLoS ONE* 6(12): e28297. Vilstrup JT, et al. (2011) Mitogenomic phylogenetic analyses of the Delphinidae with an emphasis on the Globicephalinae. *BMC Evolutionary Biology* 11: 65.
+
+```{r}
+#| label: session
+sessionInfo()
+```
+
+## Step 5: haplotype networks
+
+### 5.1 Design (decided by NV, 2 Dec 2026)
+
+| Choice | Decision | Reason |
+|---|---|---|
+| Datasets | complete mitogenome (main figure); CR500 (supplement); coding-only skipped | complete matches the tree and ΦST tests; CR500 is comparable with control-region studies; coding-only gives nearly the same picture as complete (95 vs 106 haplotypes) |
+| Animals | final 154 GoM + ATL, plus the 4 Pacific animals (1Satt003–1Satt006) as labelled references | decision 2.1 |
+| Haplotypes | indels ignored: columns with a gap or non-ACGT base among the 158 dropped; then variable columns only (distances unchanged, faster) | decision 5 |
+| Method | median-joining (Bandelt et al. 1999), R package pegas `mjn()`, epsilon = 0 | NV's choice: MJ, in R. Fallbacks if too slow or tangled: pegas `haploNet()` or PopART |
+| Colours | GoM #257de0, ATL #f47230, ETP #00b894 (as the PCA); pie area proportional to number of animals | |
+
+Script: `scripts/mtDNA_15_haplotype_network.R` (v1), run in R on NV's PC; reads the FASTA files and strata from the strataG folder, writes to `mtDNA/Analyses/Network`. Built-in check: the haplotype count of the 154 must match the earlier counts (106 complete, 26 CR500), or the script stops. Outputs: network PDF, haplotype table (counts per region and carriers) and network object per dataset, plus `network_report_mjn.txt`. Not tested before the first run (pegas could not be installed in Claude's workspace).
+
+Reference: Bandelt H-J, Forster P, Röhl A (1999) Median-joining networks for inferring intraspecific phylogenies. *Molecular Biology and Evolution* 16(1): 37–48. doi:10.1093/oxfordjournals.molbev.a026036
+
+### 5.2 First run (NV, 2 Dec 2026, v1)
+
+Complete mitogenome: the check passed (154 animals: 106 haplotypes, as expected). 16,392 columns → 16,384 without gaps or ambiguities → **569 variable columns**. 158 animals: **110 haplotypes, 82 seen once**. **2 haplotypes shared by GoM and ATL, 7 ATL-only, none shared with the Pacific animals.** Then `mjn()` stopped with "too many connection costs computed": strict median-joining in pegas cannot handle 110 haplotypes this diverse.
+
+**v2 of the script:** CR500 runs first. If `mjn()` fails, the script reports it and draws pegas `haploNet()` instead (a network without median vectors). It also always writes a PopART NEXUS file per dataset (one sequence per haplotype over the variable columns, plus GoM/ATL/ETP counts as traits), so median-joining can be run in PopART (Leigh & Bryant 2015) if wanted.
+
+Reference: Leigh JW, Bryant D (2015) POPART: full-feature software for haplotype network construction. *Methods in Ecology and Evolution* 6(9): 1110–1116. doi:10.1111/2041-210X.12410
+
+**Second run (v2):** CR500: check passed (154: 26 haplotypes). 502 → 499 clean → **38 variable columns**; 158 animals: **30 haplotypes, 17 seen once; 3 shared by GoM and ATL, 3 ATL-only, none shared with the Pacific**. `mjn()` worked: 13 median vectors, 42 links. The plot then stopped: pegas's plot method for median-joining networks takes only two colours (haplotypes vs median vectors). **v3** draws it with the general network plot, giving every node a pie (median vectors as small white nodes).
+
+**Third run (v3):** CR500 network drawn. Complete mitogenome: `mjn()` failed as expected and `haploNet()` ran (0.1 min, 109 links), but the plot stopped because `haploNet()` names its nodes I, II, III… rather than with the script's haplotype labels. **v4** renames them (via pegas's record of which sequence each haplotype came from) so the pies match.
+
+**Fourth run (v4), both networks drawn (NV, 2 Dec 2026):**
+
+- **CR500, median-joining (main result for the control region):** 30 haplotypes, 13 median vectors, 42 links. Readable. Gulf haplotypes dominate; the three large shared haplotypes contain Atlantic animals; the Atlantic-only haplotypes sit at the tips, one or two steps from Gulf haplotypes. The 4 Pacific haplotypes are on their own small branches near the centre, connected through median vectors. There is no Atlantic group.
+- **Complete mitogenome, `haploNet` (minimum spanning tree: 110 haplotypes, 109 links, no loops):** not usable as a figure. A few very long links (the divergent lineages from the tree, tens of differences each) set the scale, so the other ~100 haplotypes collapse into one blob, and the per-mutation ticks cover the plot. pegas cannot rescale this.
+- Next: try PopART (`popart_complete_158.nex`) for median-joining with a better layout. If that is also unreadable, the complete-mitogenome relationships are shown by the tree (Step 4), and the network figure is the CR500 one.
+
+### 5.3 Complete mitogenome: median-joining with the PopART algorithms (run by Claude, 2 Dec 2026)
+
+PopART could not be installed on NV's NOAA laptop (admin rights). NV uploaded `popart_complete_158.nex` and asked Claude to try it in Claude's workspace, so this step was **run by Claude, not NV**.
+
+- **Software:** `itaxotools-popart-networks` 0.1.2 (Python bindings to the PopART C++ network code; Leigh & Bryant 2015). Drawing: networkx 3.7 and matplotlib 3.11.2.
+- **Scripts:**
+  - `scripts/mtDNA_16_popart_network.py`: reads the NEXUS, expands each haplotype into its animals with their region, and runs the network.
+  - `scripts/mtDNA_16_draw_network.py`: draws pies by region, area proportional to the number of animals, with median vectors as black dots. The layout is Kamada–Kawai. Links of 5 or more differences are drawn shortened (length capped at 6 steps) and labelled with their number; ticks mark 2–4 differences.
+- **Median-joining, epsilon 0:** ran in **1.6 s**, unlike pegas. Result: 135 vertices (110 observed haplotypes and 25 median vectors), 137 links (only 3 loops), 747 steps in total.
+  - Link lengths: 81 links of 1 difference, 25 of 2, 11 of 3. The longest are 51, 138 and 180.
+- **TCS**, for comparison: 21 s; 143 vertices (33 intermediates), 153 links, 791 steps.
+- **Result:** the network is readable once the long links are shortened and labelled, so the effort was worth it.
+  - A large central cluster of Gulf haplotypes contains most Atlantic haplotypes, scattered as tips 1–4 steps from Gulf haplotypes.
+  - A second cluster (upper) includes 2 Atlantic haplotypes.
+  - Divergent groups connected by long links (13, 51, 138, 180 differences) hold the Pacific haplotypes and a few Gulf haplotypes, matching the divergent lineages in the tree.
+  - There is no Atlantic-only cluster.
+- Files: `network/net_mjn_eps0.json`, `network/net_tcs_eps0.json`, `network/mjn_complete_158.pdf/.png`.
+- Lineage labels: done (below).
+
+**Tree lineages on the network (2 Dec 2026, from NV's `haplotypes_complete_158.csv`).** Each haplotype was assigned to its IQ-TREE lineage (4.3) by its animals. No haplotype mixes lineages.
+
+| Lineage | Haplotypes | Animals | Matches tree (4.3) |
+|---|---|---|---|
+| A1 | 87 | 132 (incl. Pacific 1Satt006) | yes (132) |
+| A2 | 15 | 17 (incl. ATL 7Satt023, 7Satt024) | yes (17) |
+| P | 5 | 5 (32Satt004, 8Satt043b, 1Satt003–1Satt005) | yes |
+| D | 3 | 4 (8Satt095, 8Satt209, 8Satt171, 8Satt204) | yes |
+
+- If the network is cut at links of 13 or more differences, its clusters are exactly these lineages, so network and tree agree on membership.
+- **One difference in placement:** the divergent pair 26Satt001 + 1Satt006 (A1 in the tree, 98.3/99) attaches to the central median vectors by links of 18 and 24 differences, not inside the A1 cluster. This is labelled separately on the figure.
+- **Long links:** A is joined to P by 138 differences, and P to D by 180. In the tree, D is sister to A + P.
+- **Figure:** `network/mjn_complete_158_lineages.pdf`. The draw script now takes an optional lineage-label file and label positions:
+  `python3 mtDNA_16_draw_network.py net_mjn_eps0.json mjn_complete_158_lineages.pdf "<title>" 6 labels_complete.json '{"A1":[-6.5,6.2],"A2":[11.5,12.5],"D":[17.2,2.2],"P":[10.6,-4.2],"A1: 26Satt001 + 1Satt006":[0.6,13.4]}'`
+
+### 5.4 For the write-up (noted 2 Dec 2026)
+
+- **Methods:** say that the two networks were built with different software. Draft:
+  > "Median-joining haplotype networks (Bandelt et al. 1999; epsilon = 0) were constructed for the complete mitogenome and for the first 500 bp of the control region, for the 154 Gulf of Mexico and Atlantic animals plus four Eastern Tropical Pacific animals, with indels ignored. The control-region network was built with the R package pegas (Paradis 2010). The complete-mitogenome network exceeded pegas's limits, so it was built with the PopART median-joining code (Leigh & Bryant 2015) through its Python bindings (itaxotools-popart-networks 0.1.2)."
+- **Complete-mitogenome figure legend:** say that links of 5 or more differences are drawn shortened (length capped at 6 steps) and labelled with their number of differences, ticks mark 2–4 differences, and black dots are median vectors.
+- **Networks and tree:** say that network clusters correspond to the tree lineages (A1, A2, P, D). The one exception is the 26Satt001 + 1Satt006 pair (A1 in the tree), which attaches to the central median vectors in the network.
+- **References to add:**
+  - Paradis E (2010) pegas: an R package for population genetics with an integrated–modular approach. *Bioinformatics* 26(3): 419–420. doi:10.1093/bioinformatics/btp696
+  - Leigh JW, Bryant D (2015) POPART: full-feature software for haplotype network construction. *Methods in Ecology and Evolution* 6(9): 1110–1116. doi:10.1111/2041-210X.12410
+  - Bandelt H-J, Forster P, Röhl A (1999) Median-joining networks for inferring intraspecific phylogenies. *Molecular Biology and Evolution* 16(1): 37–48. doi:10.1093/oxfordjournals.molbev.a026036
+
+**Validation run 1 (NV, 2 Dec 2026, v1 in `matplotlib-3.10.8`):**
+- **χ² matched strataG exactly** (128.3 complete; 55.1 CR500), so the data, IDs and regions are read correctly.
+- **ΦST did not match:** −0.0187 vs strataG −0.0328 (complete); −0.0214 vs −0.0507 (CR500). π was 0.002181 / 0.008033, against Step 3's 0.002200 / 0.008186. That is close enough for calibration, since strataG computes π its own way.
+- **fastsimcoal2 ran but wrote no Arlequin files.** In fsc 2.7 the `-x` flag turns Arlequin output off, and v1 used it by mistake.
+
+**v2:**
+- Runs fastsimcoal without `-x`.
+- `validate` now prints ΦST under four conventions: TN93 distances plain or squared, and base frequencies from unique haplotypes or from all sequences. The one matching strataG is then set in `PHIST_SQUARE` / `FREQ_UNIQUE` before simulating.
+- On test data, squaring roughly doubles |ΦST|, which is about the size of the gap. This suggests strataG uses squared distances, still to be confirmed.
+
+**Validation run 2 (NV, 2 Dec 2026, v2):**
+- **ΦST convention found:** strataG computes ΦST from *squared* TN93 distances. That convention reproduces −0.0328 (complete) and −0.0507 (CR500) exactly, whichever base-frequency source is used. Plain distances give −0.0187 / −0.0214. Worth knowing when comparing with other software.
+- **fastsimcoal2 now writes Arlequin files, but only the variable sites:** 23–54 per CR500 simulation, not 499.
+
+**v3:**
+- `PHIST_SQUARE = True`.
+- fastsimcoal is run with `-S`, so the files contain whole sequences. TN93 needs the invariant sites for its proportions and base frequencies.
+
+**Validation run 3 (NV, 2 Dec 2026, v3): ALL CHECKS PASSED.**
+- Real data: ΦST −0.0328 (complete) and −0.0507 (CR500), χ² 128.3 / 55.1, all matching strataG.
+  - Permutation p-values also agree closely: ΦST p = 0.675 / 0.856 against strataG's 0.670 / 0.853; χ² p = 0.078 / 0.024 against 0.089 / 0.029.
+- fastsimcoal2 smoke tests: null, migration and split all gave the right sample sizes (154; 145 + 9) and 499-bp sequences.
+  - π: null 0.0066, close to the 0.0082 target for one replicate.
+  - Migration (N·m = 1) gave 0.022 and split 0.013. Pooled π rises as the two populations diverge, as expected: μ is calibrated within populations, so π over both samples grows with differentiation.
+
+**Simulations submitted:** job **211433** (NV, 2 Dec 2026, 16:05 CST), array 1–6, output in `/scratch2/nvollmer/analysis/mtDNA/power/`.
+
+**Summary script, ready:** `scripts/mtDNA_18_power_summary.R` (v1), run in R on NV's PC from `mtDNA/Analyses/Power`. It produces:
+- power per scenario (share of the 200 datasets with p < 0.05) for ΦST and χ²;
+- the false-positive rate under the null;
+- the true ΦST detectable with 80% power, by linear interpolation along each scenario series (`power_80pct.csv`);
+- power curves (`power_curves.pdf`): ΦST and χ² rows, complete and CR500 columns, colour = ATL sample size, line type = migration vs split.
+
+Tested on synthetic result files in Claude's workspace (R, ggplot2); this caught and fixed one plotting error.

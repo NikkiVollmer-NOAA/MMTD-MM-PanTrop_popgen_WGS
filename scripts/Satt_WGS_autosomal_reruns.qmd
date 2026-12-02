@@ -1,0 +1,729 @@
+---
+title: "*Stenella attenuata* WGS: nuclear analyses rerun on autosomes only"
+author: "N. Vollmer"
+date: last-modified
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+---
+
+## Decisions for the paper (2 Dec 2026, NV)
+
+- **Autosomes only, from the start.** All nuclear population-genomic analyses (PCA, NGSadmix, ngsRelate, F~ST~, PSMC, heterozygosity, and the f-statistics of the hybrid analyses) use the 20 autosomal scaffolds (HiC_scaffold_1–20) only. The X (scaffold 21), the Y (scaffold 22) and unplaced scaffolds are excluded up front, not removed partway through. Draft methods sentence: *"All nuclear analyses were restricted to the 20 autosomal scaffolds; the X chromosome, Y chromosome and unplaced scaffolds were excluded, because hemizygous males violate the diploid genotype-likelihood model."*
+  - This is standard practice. A comparable cetacean whole-genome study (northern bottlenose whale) removed sex-linked scaffolds to build an autosomal dataset for its structure analyses.
+  - It is also supported by these data: with the X included, ngsRelate kinship split by sex (female pairs more "related"); with autosomes only, the split disappears (`03_Stenella_mtDNA_analyses.qmd` 1.5).
+- **The X and Y are used only for sex identification** (X_Ratio / Y_Ratio QC), reported as a separate QC step. An X-vs-autosome analysis of sex-biased dispersal would be a separate, dedicated analysis with males treated as hemizygous; not planned.
+- **Optional supplementary sentence (NV asked to keep this on record):** something like *"Including the X chromosome produced a sex-associated kinship artefact (female–female pairs appeared more related than male–male pairs); all nuclear analyses therefore used autosomes only."* Decide when writing the supplement.
+- **PCA method: PCAngsd for every PCA.** The original *S. attenuata* PCA (eigen() of the 190-sample ANGSD `-doCov` matrix, subset to *S. attenuata*) is replaced, because:
+  - that matrix was centred on all-species allele frequencies;
+  - the reruns were split by scaffold, and per-scaffold ANGSD runs cannot produce a whole-genome covariance matrix.
+
+  For consistency the all-species (190-sample) PCA is also redone with PCAngsd. NGSadmix is unchanged in method (same settings, new input).
+  - **Fully identical methods (decided by NV, 2 Dec 2026).** The 190-sample input is rebuilt with exactly the same ANGSD command as the *S. attenuata* sets (`-minMapQ 20 -minQ 20`, LD-pruned SNP list, per scaffold, scaffolds 1–20); only the BAM list differs. It replaces the original 190-sample file, which used ANGSD default read filters (no mapping-quality filter, base quality ≥ 13), for:
+    - the all-species PCA (PCAngsd task 3);
+    - the all-species NGSadmix (to be rerun on the new file; the earlier no-X run used the old file);
+    - evalAdmix, if used.
+
+    Scripts: `angsd_autosomes_All190_byScaffold.sh` (20 tasks, himem, 250G), then `join_autosomes_Satt.sh All190` (the join script now takes set names as arguments), then `pcangsd_autosomes_Satt.sh` task 3.
+    BAM list `autosomes/bams_All190.txt` = copy of `ANGSD_bams.txt` (original sample order). Checked 2 Dec: 190 non-empty lines, no duplicates; the original file lacks a final newline (so `wc -l` reported 189), so a newline was appended to the copy only. The script now counts BAMs with `grep -c .`.
+    Submitted 2 Dec 2026, 12:58 CST: job **211150** (array 1–20%16, himem01–04).
+  - **NGSadmix, *S. attenuata* sets:** job **211076** (array 1–200%20; tasks 1–100 = Satt_GOMxATL_154, 101–200 = Satt_GOMxATL_ETP_158). Running on 2 Dec; tasks up to 45 started by 12:59 CST.
+  - **PCAngsd, *S. attenuata* sets:** job **211172** (array 1–2, submitted 2 Dec 13:02 CST; module bio/pcangsd/1.36.4). Task 3 (All190) is submitted separately with `--array=3` after job 211150 is joined. **Finished by 13:15 CST.** Plots and scores made on NV's PC with `pcangsd_01_plot_Satt.R` (eigen-decomposition of each `.cov`; sample IDs from the matching BAM list, which sets the sample order; region from `Satt_GOMxATL_154_strata.csv`, the 4 animals not in it = ETP; PC1–PC2 and PC1–PC3, 7Satt016 labelled).
+    PCAngsd run details (logs `pcangsd_auto.211172.1/2.out`, both COMPLETED, exit 0), all PCAngsd defaults:
+
+    | Set | Samples | Sites in | Sites after MAF ≥ 0.05 | PCs used (MAP test) | Iterations to converge | Time / memory |
+    |---|---|---|---|---|---|---|
+    | Satt_GOMxATL_154 | 154 | 688,194 | 611,641 | 1 | 44 | 1 m 34 s / 1.9 GB |
+    | Satt_GOMxATL_ETP_158 | 158 | 688,194 | 613,909 | 1 | 8 | 45 s / 0.9 GB |
+
+    Draft methods: "Principal component analyses were run in PCAngsd v1.36.4 on the autosomal genotype likelihoods, using the default minor allele frequency filter (0.05; 611,641 and 613,909 sites for the 154- and 158-sample sets) and the number of principal components selected by the MAP test (one for both sets)."
+
+    **PCA results, first look (2 Dec 2026, 13:25 CST).** No Gulf/Atlantic separation on any axis; variance per axis < 1% in the 154 set; in the 158 set the 4 Pacific animals separate on PC1 (1.34%). But each of the leading axes in the 154 set is driven by a few animals, not by geography:
+
+    | Axis (154 set) | Driven by | What they are |
+    |---|---|---|
+    | PC1 (0.86%) | 8Satt152, 8Satt171, 8Satt168, 8Satt154 (PC1 0.43–0.48; all others < 0.12) | the near-cousin group from ngsRelate (all GoM) |
+    | PC2 (0.78%), negative end | 8Satt119, 8Satt092, 8Satt099, 8Satt077, 8Satt100 (PC2 −0.27 to −0.22) | mostly the low-depth, repeat-enriched July 2009 libraries (the kinship "hubs" and high-Y females) |
+    | PC3 (0.72%), positive end | 7Satt013, 7Satt014 (0.32, 0.29), then 8Satt108, 8Satt105, 8Satt043b, 8Satt046, **7Satt016 (0.22)**, 8Satt051 | the related ATL pair biopsied on the same day, then a mixed tail |
+
+    In the 158 set the cousin group moves to PC2 (−0.48). 7Satt016 is not an outlier on PC1 in the 154 set (0.010).
+    Interpretation: a family group and a library-quality effect form their own PCA axes, as expected for PCA with close kin (PCA treats a family as a "population"). The figures are not final until the relatives question is decided. Depth of the relatives (`summary_stats_output.csv`): 8Satt154 15.9x, 8Satt168 12.2x, 8Satt171 11.3x, 8Satt152 10.4x; 7Satt014 41.1x, 7Satt013 38.9x.
+
+    **Decision (NV, 2 Dec 2026, 13:28): one animal per related group for the main PCA and NGSadmix.** Keep the animal with the highest depth: 8Satt154 from the cousin group, 7Satt014 from the pair; drop 8Satt152, 8Satt168, 8Satt171, 7Satt013. New sets (names chosen to avoid a second "154"):
+    - `Satt_GOMxATL_unrel_150` (from the 154): main figure;
+    - `Satt_GOMxATL_ETP_unrel_154` (from the 158).
+
+    Made with `subset_beagle_unrelated.sh` (no new ANGSD run; the kept animals' genotype likelihood columns are copied unchanged, header renumbered; checks: each dropped animal found once, 4 fewer animals, same number of lines, every line 3 + 3N fields; tested on synthetic files 2 Dec). Then PCAngsd tasks 4–5 and NGSadmix tasks 301–400 (150) and 401–500 (ETP 154), same settings as all other sets. The full-154 PCA goes in the supplement, with the axes explained (PC1 cousin group, PC2 July 2009 libraries, PC3 7Satt013/014). The July 2009 library axis is not changed by this; reported as a sample-quality axis.
+
+    Jobs (2 Dec 2026, 13:35 CST): subset **211218** (Satt_GOMxATL_unrel_150 checked: 150 BAMs, 688,195 lines in both files, 0 lines with a wrong field count, 191 MB); PCAngsd tasks 4–5 **211219** and NGSadmix tasks 301–400 **211220**, both with `--dependency=afterok:211218`. NGSadmix for Satt_GOMxATL_ETP_unrel_154 (tasks 401–500) not submitted (optional).
+
+    **Unrelated-set PCA results (2 Dec 2026, 15:03 CST; PCAngsd 211219).** Variance PC1–5: 150 set 1.03, 0.73, 0.73, 0.72, 0.72%; ETP 154 set 1.38, 0.78, 0.72, 0.71, 0.70%. Gulf and Atlantic overlap on every axis; Pacific separate on PC1. The cousin and pair axes are gone.
+    - **150 set, PC1 = the July 2009 libraries.** The 11 highest PC1 scores (0.17–0.33; bulk −0.1 to 0.1) are 10 animals from the July 2009 cruise (8Satt119, 100, 092, 077, 123, 099, 108, 095, 101, 096; 3.5–8.3x) plus 8Satt043b (Aug 2009, 3.7x); next 7Satt018 (2005, 2.1x). These are the former kinship "hubs" / high-Y repeat-enriched libraries; in the full 154 set they were PC2. In the ETP 154 set they are PC2.
+    - **ETP sets, PC1:** the non-Pacific animals nearest the Pacific end are 7Satt013 or 7Satt014 (38.9x / 41.1x) and 7Satt016 (5.3x; rank 6–7); the far end is the low-depth July 2009 animals. Possible depth component on PC1 (the Pacific animals are also high depth); check pending.
+    - Open: whether the July 2009 axis is library quality/depth (expected) or a real sampling-group effect; test = correlation of PC scores with mean depth (`summary_stats_output.csv`) and July 2009 membership.
+
+    **Depth check (NV, 2 Dec 2026, 15:11; Spearman, GoM + ATL animals only, n = 150):**
+
+    | Set | PC1 vs depth | PC2 vs depth | PC3 vs depth | Mean PC1 / PC2: July 2009 vs others |
+    |---|---|---|---|---|
+    | unrel_150 | ρ = −0.62, p = 4e-17 | ρ = −0.22, p = 0.007 | ρ = −0.19, p = 0.02 | PC1 0.127 vs −0.012 |
+    | ETP_unrel_154 | ρ = −0.46, p = 2e-9 | ρ = −0.61, p = 6e-17 | ρ = 0.25, p = 0.002 | PC2 0.112 vs −0.013 |
+
+    Conclusion: the leading non-Pacific axis is sequencing depth / library quality (low-depth July 2009 libraries at one end), not geography. Depth is not confounded with region: Atlantic animals span 3.9–41.1x (150 set median 8.7x, range 2.1–41.1x), so this axis cannot create or hide a Gulf/Atlantic split. In the ETP set the slight shift of high-depth ATL animals (7Satt013/014, ~40x) toward the Pacific is part of the same depth axis; 7Satt016 (5.3x) is not explained by depth, so NGSadmix K = 2 remains the test. Draft legend/methods note: "PC1 reflects sequencing depth (Spearman ρ = −0.62 with mean depth), driven by low-depth samples from a single 2009 cruise; Gulf and Atlantic animals overlap on all axes." Optional sensitivity PCA without animals < 5x (19 animals, leaving 131) offered and **declined by NV (2 Dec)**: the depth check already answers the question.
+  - **NGSadmix, all 190 samples (rerun decided by NV, 2 Dec):** tasks 201–300 of `ngsadmix_autosomes_Satt.sh` (same settings and seeds as the other sets), on the rebuilt All190 beagle; submitted after the join. It replaces the earlier all-species run on the original file. evalAdmix, if used, to be rerun on the same output.
+  - **Note for the hybrid analyses:** admixtools/f-statistics use a different SNP pipeline (`angsd_bcf.sh`: BCF genotypes, `-minMapQ 25 -minQ 25`, `-minInd 142`, `-SNP_pval 1e-6`). That is a separate, called-genotype dataset, already X-free; whether to align its filters is for the hybrid chat.
+- **Relatedness in the paper:** one sentence citing both KING-robust and `rab`, with no category counts (`03_Stenella_mtDNA_analyses.qmd` 1.5).
+
+## Where we left off (30 Nov 2026)
+
+**Done:**
+
+- Confirmed that scaffold 21 is the X and scaffold 22 the Y.
+- Made the autosome region file `autosomes_1-20.txt`.
+- Filtered the 190-sample beagle file to autosomes (`PCA_LDpruned_autosomes.beagle.gz`, verified).
+- Found that both *S. attenuata*-only beagle files are malformed (shifted by one column).
+- Found that the ngsRelate allele frequencies came from all 190 samples.
+- Listed which existing analyses are affected (log §2).
+
+**Next step (scripts drafted 30 Nov, see log §1b):** rerun `angsdPCA.sh` on *S. attenuata* only with `-rf autosomes_1-20.txt` and a new output name. This one run gives a correctly formatted *S. attenuata*-only, autosome-only beagle file plus *S. attenuata*-only allele frequencies for ngsRelate, NGSadmix and PCAngsd.
+
+**Decisions made (30 Nov 2026):**
+
+1. **Two ANGSD runs.**
+   - **158 animals** (159 *S. attenuata* minus the duplicate 8Satt132): for a PCA showing the Pacific animals separating.
+   - **154 animals** (final GoM + ATL): for the within-GoM/ATL PCA, NGSadmix and ngsRelate, with allele frequencies from exactly these animals.
+   - Two runs avoid cutting columns out of a beagle file, which is how the malformed files arose.
+   - Rationale: a preview PCA (the 190-sample covariance subset to 159) shows the Pacific animals separating on PC1 (1.1%). PC2 (0.9%) is driven entirely by the duplicate pair, which confirms it should be dropped. One ATL animal sits midway along PC1; first guessed to be 7Satt018, but identified on 1 Dec as **7Satt016** (see status table).
+2. **Add `-minMapQ 20 -minQ 20`.** The original `angsdPCA.sh` used ANGSD defaults (no mapping-quality filter, minQ 13), while SNP discovery (`angsdPCAall.sh`) used MAPQ ≥ 20 and base quality ≥ 20. The reruns use the discovery filters, so filtering is consistent throughout.
+
+**Then, to prepare the BAM list,** paste the output of:
+
+```bash
+cd /scratch2/nvollmer/analysis/Clipped/Clipped_Realigned
+cat ANGSDresults/GLF_2/ngsLD_25kb/chrs.txt
+wc -l ANGSD_bams.txt; head -3 ANGSD_bams.txt
+head -3 ANGSDresults/bcf/Satt_GOMxATL_154.txt
+```
+
+**Remaining afterwards:** ngsRelate → PCAngsd → NGSadmix → F~ST~ → PSMC check; hybrid f-statistics (with the hybrid analyses).
+
+## Status of key conclusions: confirmed vs inferred (1 Dec 2026)
+
+| Conclusion | Status | Evidence / how to confirm |
+|---|---|---|
+| Admixtools input (`admixtools_lite`) has no X | **confirmed** | R script names the file; `.bim` shows scaffolds 1–20 only; the G: folder also holds the script's `f2_data`, so it is the copy used |
+| All-species no-X NGSadmix complete | **confirmed** | 100/100 logs contain `best like` |
+| *S. attenuata*-only beagle files malformed; 190-sample file correct | **confirmed** | field counts checked directly |
+| Autosome filter of the 190-sample beagle correct | **confirmed** | 688,195 lines; scaffolds 1–20 only |
+| HiC_scaffold_21 = X, HiC_scaffold_22 = Y | **confirmed** | depth ratios in 1 M + 1 F; X_Ratio separates all 190 samples (F 0.95–1.19, M 0.53–0.68); matches field sex in every animal where both exist |
+| 14 females with elevated Y reads are contaminated | **revised: not contamination (all 14 checked)** | 8Satt100: male-dolphin DNA ruled out (Y reads in one 10-kb hotspot, HiC_scaffold_22:1.09–1.10 Mb); BLAST shows the hotspot sequence is a multi-copy **dolphin repeat** (100% identity to many separate lncRNA loci). Elevated Y_Ratio = repeat-read enrichment in that library. Next: Dfam; check other high-Y females; duplicate rate / fragment length |
+| ngsRelate frequency file estimated from all 190 samples | **confirmed** | values equal the `knownEM` column of `PCA_LDpruned.mafs.gz` (190-sample run), e.g. 0.088187, 0.118684; `nInd` = 176 and 183 at the first sites (> 159 *S. attenuata*) (1 Dec 2026) |
+| `PCA_LDpruned_noScaf21.beagle.gz` lacks scaffold 21 | **confirmed** | `zcat ... \| grep -c "HiC_scaffold_21_"` = 0 (1 Dec 2026); site count matches the scaffold 1–20 filter |
+| ngsRelate female-kinship excess caused by X-linked sites | **confirmed (2 Dec 2026)** | autosome-only rerun with correct inputs: female–female / female–male / male–male median KING 0.0351 / 0.0344 / 0.0338 (was 0.036 / 0.026 / 0.016); R² explained by sex 0.177 vs 0.166 without (was 0.58 vs 0.10). The X and the malformed file together caused the pattern; their separate contributions were not tested. Details: `03_Stenella_mtDNA_analyses.qmd` 1.5 |
+| ATL animal midway on PC1 is 7Satt018 (low depth) | **wrong**: it is **7Satt016** | `pca_df %>% arrange(PC1)` (1 Dec 2026): Pacific animals -0.136 to -0.132, then 7Satt016 at 0.010, the rest 0.058 and up |
+| 7Satt016's intermediate PC1 position reflects real mixed ancestry or contamination | open | Atlantic male, 2013; 5.3x; X 0.56 / Y 55 (normal male); mtDNA A1 main lineage; plate NOA015, S34 (Pacific animals S60–S63). Lower-depth animals (7Satt018 2.1x, a GoM animal; 7Satt024 3.9x, ATL) are not intermediate, so depth alone doesn't explain it. (Corrected 2 Dec 2026: 7Satt018 was previously called ATL here; metadata place it in the GoM, 2005-08-14, 27.86 N 86.15 W. The conclusion is unchanged.) Test: NGSadmix K = 2 on the 158 set; per-sample heterozygosity. **7Satt016 is in the final 154.** mtDNA note (2 Dec): carries an ATL-only control-region haplotype (CR8), 2 substitutions from common GoM haplotypes; its base at 15775 is shared with Pacific 1Satt004/1Satt005 and with GoM animals; lineage A1. Not informative on its own (`03_Stenella_mtDNA_analyses.qmd` 3.5). |
+| PC2 outlier pair = duplicate 8Satt132/8Satt133 | **confirmed** | `pca_df %>% arrange(PC2)`: 8Satt132 -0.699, 8Satt133 -0.695 |
+| The original "*S. attenuata*-only" PCA was *S. attenuata* only | **no** | the R code also kept two putative hybrids (`target_ids <- c("94106GOM", "9938GOM")`); neither is extreme on PC1 or PC2 |
+| 8Satt065 ND4 1-bp insertion is an assembly/read error | **wrong: it is real, and it is in trnH, not ND4** (MitoPilot annotation; corrected 1 Dec) | MitoPilot BAM: 504 reads with 8 A's, 5 with 9, 0 with 7 (1 Dec 2026); recorded in `03_Stenella_mtDNA_analyses.qmd` |
+| PSMC included scaffold 21 | **confirmed: yes** | `/scratch2/nvollmer/psmc/masks/callable_regions_500bp.bed` has 36,398 intervals on HiC_scaffold_21 and covers 31,596 scaffolds in total (incl. HiC_scaffold_22 = Y and unplaced scaffolds) (1 Dec 2026) |
+| 67 GB MaxRSS on 30 Nov was file cache | **wrong** | 14 tasks failed OUT_OF_MEMORY; memory use was real |
+| All 14 high-Y females share the repeat hotspot | **confirmed** | all 14 checked: 65–90% of Y reads in the hotspot; non-hotspot Y at normal-female level (1 Dec 2026) |
+| Elevated X_Ratio (1.07–1.19) in the high-Y females | **partly explained; no further action** | 1-Mb windows on HiC_scaffold_21 (MAPQ ≥ 20): 8Satt100 has enriched windows at 0 Mb (2.8x its median vs 1.3x in Satt014) and 57 Mb (1.8x vs 1.2x), the same kind of repeat enrichment as on the Y. These account for ~2% of its X reads, against ~5% higher X_Ratio; the rest is likely library composition (e.g. GC) bias in degraded, low-depth libraries, since X_Ratio is relative to HiC_scaffold_1 only. No impact: the X is excluded from all analyses and the sex gap (0.68 vs 0.95) is far larger (1 Dec 2026) |
+| One autosome unaccounted for (2n = 44 implies 21 autosomes; only HiC_scaffold_1–20 listed) | **checked: assembly property, no impact** | `.fai` (1 Dec 2026): 21 chromosome-scale scaffolds (HiC_scaffold_1–20 = 52.9–162.7 Mb, 1.96 Gb total; HiC_scaffold_21 = X, 108.9 Mb), then HiC_scaffold_22 (Y, 2.2 Mb) and scaffolds < 0.6 Mb. Scaffolds 1–22 total ~2.07 of 2.51 Gb, so ~440 Mb is in small unplaced scaffolds. One autosome is either merged into another scaffold (Hi-C join) or fragmented among unplaced scaffolds; can't tell which. Analyses use the 20 chromosome-scale autosomal scaffolds (1.96 Gb), which is how the methods should describe it |
+| G: and C: copies of `admixtools_lite.bim` are identical | **resolved** | the C: path in `Admixtools2.R` no longer exists on this PC; the Admixtools2 folder (with `admixtools_lite.bim`, 33,030,148 bytes, and the `f2_data` directory the script created) is now on G:, so the checked `.bim` is the one the analysis used (1 Dec 2026) |
+| Conclusions in `03_Stenella_mtDNA_analyses.qmd` Step 1.2–1.3 | **based on malformed ngsRelate input** | re-check all on the corrected output (caveat added to that document) |
+| Job ID 211045/211051 = scaffold 10 tasks | assumption | IDs assumed to follow array-task order; harmless |
+| Kinship "hubs" (July 2009 females) are caused by repeat-enriched libraries creating spurious shared genotypes | hypothesis | same animals as the high-Y repeat-enriched females; test on the corrected autosome-only ngsRelate output. If hubs persist, consider excluding repeat-masked regions from the SNP set |
+| Dfam name of the hotspot repeat | **closed: not obtained, not needed** | Dfam web search queued behind ~3,000 jobs. On SEDNA, `bio/repeatmasker/4.1.6` fails (missing Python `h5py`), and RepeatMasker 4.1.5 in conda env `repeatmodeler-2.0.3` has an empty library ("cetacea" not known). The BLAST result suffices: a multi-copy dolphin repeat (1 Dec 2026) |
+
+## Sex-chromosome check across all samples (1 Dec 2026)
+
+The scaffold identities were defined from one male and one female (above). This check uses the X_Ratio and Y_Ratio (depth on HiC_scaffold_21 / 22 relative to HiC_scaffold_1; Y × 100) recorded for all 190 samples in the metadata sheet.
+
+```{r}
+#| label: sexcheck
+#| message: false
+#| warning: false
+library(readxl); library(dplyr); library(ggplot2); library(ggrepel)
+m <- read_excel("data/METADATA_GreenCanyon_WGS.xlsx") %>%
+  mutate(id = trimws(as.character(`Lab ID #`)),
+         jul2009 = format(as.Date(`Collection Date`), "%Y-%m") == "2009-07")
+m %>% group_by(Predicted_Sex) %>%
+  summarise(n = n(), X_min = min(X_Ratio), X_max = max(X_Ratio), Y_min = min(Y_Ratio), Y_max = max(Y_Ratio))
+table(field_sex = m$Sex, predicted_sex = m$Predicted_Sex, useNA = "ifany")
+m %>% filter(Predicted_Sex == "FEMALE", Y_Ratio > 15) %>% arrange(desc(Y_Ratio)) %>%
+  select(id, Species, `General Location`, X_Ratio, Y_Ratio, Sex, jul2009)
+```
+
+```{r}
+#| label: fig-sexcheck
+#| fig-cap: "X_Ratio vs Y_Ratio for all 190 WGS samples, coloured by predicted sex. Females with Y_Ratio > 15 are labelled."
+#| fig-width: 7
+#| fig-height: 4.5
+ggplot(m, aes(X_Ratio, Y_Ratio, colour = Predicted_Sex)) +
+  geom_point(size = 2, alpha = 0.8) +
+  geom_text_repel(data = filter(m, Predicted_Sex == "FEMALE", Y_Ratio > 15), aes(label = id),
+                  size = 2.4, colour = "#191919", min.segment.length = 0, segment.colour = "#9a9a9a",
+                  max.overlaps = Inf, seed = 1, show.legend = FALSE) +
+  scale_x_continuous(limits = c(0.5, 1.3)) +
+  scale_colour_manual(values = c(FEMALE = "#f47230", MALE = "#257de0")) +
+  labs(x = "X_Ratio (HiC_scaffold_21 depth / HiC_scaffold_1)", y = "Y_Ratio (HiC_scaffold_22, x100)", colour = NULL) +
+  theme_minimal(base_size = 10) + theme(legend.position = "top")
+```
+
+**Results:**
+
+- **Sex calls are solid.** X_Ratio separates the sexes with a wide gap: females 0.95–1.19 (n = 78), males 0.53–0.68 (n = 112). Predicted sex matches field sex in every animal where both exist (75 F, 111 M; 4 animals have unknown field sex). This confirms HiC_scaffold_21 as the X across all samples.
+- **Unexpected finding: 14 females have elevated Y_Ratio (16–62; most females 5–11; males 50–89).**
+  - The animals: 8Satt100, 8Satt119, 8Satt096, 8Satt099, 8Satt123, 8Satt077, 8Satt095, 9456GOM, 8Satt122, 8Satt108, Satt008, 8Satt134, 8Satt101, 9689GOM.
+  - Ten are from the July 2009 cruise, and they overlap almost completely with the "hub" animals in the original ngsRelate kinship (8Satt077, 8Satt123, 8Satt099, 8Satt119, 8Satt096, 8Satt100, 8Satt101).
+  - **Satt008 is one of the four ATL PSMC animals.**
+- **The high-Y females also have the highest X_Ratios** (about 1.07–1.19, vs 0.95–1.05 for most females), so both sex scaffolds are over-represented relative to HiC_scaffold_1. Contamination by a male dolphin would add Y reads but slightly lower X_Ratio, so this pattern fits extra reads piling onto the sex scaffolds (non-dolphin DNA or repetitive sequence) somewhat better.
+- **Initial interpretation (superseded 1 Dec, see below):** contamination, either DNA from another (male) dolphin or non-dolphin DNA mapping to the small Y scaffold. The Y-read distribution and BLAST checks below showed instead that the excess Y reads come from a **multi-copy dolphin repeat** enriched in these libraries. There is no male DNA and no foreign DNA.
+- **Tests:**
+  1. Per-sample heterozygosity (dolphin cross-contamination raises it).
+  2. BLAST a sample of Y-scaffold reads from an affected female, e.g. 8Satt100 (human or bacterial hits point to non-dolphin contamination).
+- **Y-read distribution check (1 Dec 2026):** MAPQ ≥ 20 reads on HiC_scaffold_22 in 100-kb windows.
+
+  | Animal | Reads on Y | Pattern |
+  |---|---|---|
+  | 7Satt016 (male) | 96,978 | even, about 4,000–5,800 in every window |
+  | 7Satt013 (normal female, 38.9x) | 18,185 | small hotspots (windows 1, 10, 17, 19), near zero elsewhere |
+  | 8Satt100 (high-Y female, 4.2x) | 25,384 | **90% (22,970) in window 10 (1.0–1.1 Mb)**; normal-female pattern elsewhere |
+
+  **Conclusion for 8Satt100:** not contaminated by male dolphin DNA, which would spread reads evenly as in the male. Its Y signal is a single region, already a hotspot in normal females, that is about 50-fold over-represented relative to depth. (At this point foreign sequence or a high-copy repeat; the BLAST below showed it is a dolphin repeat.) Shared foreign DNA across the July 2009 samples could create spurious shared "genotypes" and hence the kinship hubs (hypothesis). **Hotspot narrowed (1 Dec):** 22,909 of the reads fall in HiC_scaffold_22:1,090,000–1,100,000 (the next 10-kb window has 26). Five randomly sampled reads are all short (55–83 bp; consistent with degraded DNA) and overlap one ~90-bp sequence, with a few single-base differences (sequencing error or several similar copies). Consensus from overlapping reads:
+
+  ```
+  >8Satt100_Yhotspot_consensus
+  AGTCACACAGAAAAAGAAACATCATAAGATATCAGTAATACACGGAATGTAAACTTGGCTACACAGGAACTGAATTACAGAACAGAAC
+  ```
+
+  A single short sequence stacked tens of thousands of reads deep is not genuine Y-chromosome DNA. **Next:** BLASTn of the consensus against core_nt (NCBI web), to tell a microbial, human or cetacean-repeat origin apart.
+
+  **BLAST result (1 Dec 2026; NCBI blastn/megablast, core_nt, defaults; RID GXS7WGGC014 for the consensus):**
+  - The consensus and all 5 reads match **dolphin sequence at 100% identity and 100% query coverage** (E = 4e-35 for the 88-bp consensus).
+  - The hits are many *different* *Stenella coeruleoalba* uncharacterized lncRNA records (e.g. XR_013826866.1 / ACYUVP_006744; XR_013826516.1 and variants / ACYUVP_006625; XR_013826194.1 / ACYUVP_006510) plus *Tursiops truncatus* LOC141277718 (XR_012329480.1).
+  - The *S. attenuata* assembly is not in core_nt, so striped dolphin is simply the closest available genome.
+  - **Interpretation:** the same 88-bp sequence occurs in many separate loci, so it is a **dolphin repeated element**, not foreign contamination and not genuine Y-chromosome sequence. Reads from many genomic copies map with MAPQ ≥ 20 to the one best-matching copy on HiC_scaffold_22, creating a hotspot present in normal females and about 50-fold enriched in 8Satt100. The enrichment is probably due to library properties (short fragments or duplicates in degraded biopsies).
+  - **Hypothesis for the kinship hubs:** excess repeat-derived reads mis-map genome-wide and create spurious shared genotypes. The ANGSD SNP set was not repeat-masked (only the PSMC mask used RepeatMasker).
+  - **Other high-Y females share the hotspot (1 Dec 2026).** MAPQ ≥ 20 reads on HiC_scaffold_22 and in the hotspot HiC_scaffold_22:1,090,000–1,100,000:
+
+    | Animal | Depth | Y reads | Hotspot | % | Hotspot reads per 1x depth |
+    |---|---|---|---|---|---|
+    | 8Satt100 | 4.2x | 25,384 | 22,909 | 90% | ~5,450 |
+    | 8Satt119 | 5.3x | 25,831 | 22,750 | 88% | ~4,290 |
+    | 8Satt077 | 4.7x | 12,374 | 10,053 | 81% | ~2,160 |
+    | Satt008 | 33.8x | 55,810 | 39,163 | 70% | ~1,160 |
+    | Satt014 (normal female) | 10.1x | 5,627 | 1,608 | 29% | ~160 |
+
+    - The excess Y reads in the high-Y females come from the repeat hotspot (about 7–35-fold enriched relative to a normal female after depth adjustment), most extreme in the low-depth July 2009 libraries.
+    - Satt008's non-hotspot Y reads (~16,600 at 33.8x) are in line with a normal female, so there is no evidence of male DNA in this PSMC animal.
+    - **Remaining 10 high-Y females (1 Dec 2026):**
+
+      | Animal | Depth | Y reads | Hotspot | % | Hotspot / 1x | Other Y / 1x |
+      |---|---|---|---|---|---|---|
+      | 8Satt096 | 4.9x | 18,258 | 15,729 | 86.1% | ~3,200 | ~515 |
+      | 8Satt099 | 8.3x | 26,079 | 21,347 | 81.9% | ~2,580 | ~570 |
+      | 8Satt123 | 3.5x | 12,946 | 11,088 | 85.6% | ~3,160 | ~530 |
+      | 8Satt095 | 5.9x | 10,711 | 7,875 | 73.5% | ~1,340 | ~480 |
+      | 9456GOM | 11.9x | 26,105 | 20,015 | 76.7% | ~1,680 | ~510 |
+      | 8Satt122 | 5.5x | 8,046 | 5,525 | 68.7% | ~1,010 | ~460 |
+      | 8Satt108 | 6.0x | 9,444 | 6,442 | 68.2% | ~1,070 | ~500 |
+      | 8Satt134 | 8.2x | 10,614 | 7,159 | 67.4% | ~870 | ~420 |
+      | 8Satt101 | 4.9x | 6,736 | 4,358 | 64.7% | ~890 | ~480 |
+      | 9689GOM | 14.5x | 20,675 | 14,175 | 68.6% | ~980 | ~450 |
+
+      Reference: normal female Satt014, 29% in the hotspot, ~160 hotspot and ~400 other Y reads per 1x; male 7Satt016, ~17,000 Y reads per 1x spread evenly.
+    - **All 14** have the hotspot enriched (65–90% of Y reads; ~5–35x the normal level per unit depth) and non-hotspot Y reads near the normal-female level (420–570 vs ~400 per 1x; male ~17,000). So there is no male DNA in any of them.
+    - **Conclusion:** elevated Y_Ratio in these females marks library-level repeat enrichment (likely degraded-sample libraries: short fragments or duplicates), not contamination.
+  - **Follow-ups:**
+    1. ~~Dfam search of the consensus to name the repeat family~~ Closed: not obtainable quickly (web queue; SEDNA RepeatMasker installs broken or library-less); not needed (status table).
+    2. ~~Same window check in other high-Y females~~ done for all 14 (above and below).
+    3. Duplicate rate and fragment length of the affected libraries (optional).
+    4. After the autosome-only ngsRelate rerun: check whether the high-Y / July 2009 animals are still kinship hubs. If so, consider excluding repeat-masked regions from the SNP set.
+- **Possible consequences:** flag or exclude these animals in the relatedness and sex-bias analyses; check Satt008 in the PSMC; check whether they sit slightly apart in the PCA and NGSadmix.
+
+## Purpose
+
+The nuclear population-structure and hybridization analyses were originally run on all scaffolds, including the X. A relatedness QC in the mitogenome work (`03_Stenella_mtDNA_analyses.qmd`, Step 1.3) found that ngsRelate kinship differs systematically by sex: female–female pairs have median KING 0.036, female–male 0.026 and male–male 0.016, and 100 of 122 "Cousins" pairs are female–female. This is consistent with X-linked sites, where males carry one copy but genotype-likelihood methods treat every sample as diploid. This document records rerunning the nuclear analyses on autosomes only.
+
+## Background and site set
+
+
+**Why:** the original nuclear analyses used all scaffolds, including the X and Y. Genotype-likelihood methods treat every sample as diploid, but males carry one X, so X-linked sites distort allele frequencies and relatedness by sex (see `03_Stenella_mtDNA_analyses.qmd`, Step 1.3). Population-structure analyses should use autosomes only.
+
+**Sex chromosomes in the DNA Zoo Hi-C assembly** (identified earlier with `samtools idxstats` 1.19 by comparing length-normalised read depth to HiC_scaffold_1, using one known male, 8Satt143, and one known female, 8Satt144):
+
+| Scaffold | Length (bp) | Female depth ratio | Male depth ratio | Identity |
+|---|---|---|---|---|
+| HiC_scaffold_1–20 | 52.9–162.7 Mb | ~1 | ~1 | autosomes |
+| HiC_scaffold_21 | 108,856,197 | ~1.04 | ~0.60 | X |
+| HiC_scaffold_22 | 2,244,437 | ~0.07 | ~0.61 | Y |
+
+Notes:
+
+- The male X ratio (0.60) is above 0.5, as expected from the pseudoautosomal region and some mismapping.
+- *S. attenuata* is 2n = 44 (21 autosome pairs + XY), but only 20 autosomal scaffolds are listed, so one chromosome may be merged or split. **Checked 1 Dec:** an assembly property with no impact on the analyses (status table).
+- Only the 22 largest scaffolds were tested, so restricting to HiC_scaffold_1–20 also removes any unplaced X/Y fragments.
+- ~~To confirm: the X_Ratio and Y_Ratio values for all samples split cleanly into two sex groups.~~ **Confirmed 1 Dec** ("Sex-chromosome check across all samples").
+
+**Site set:** HiC_scaffold_1–20 for every nuclear analysis. Region file for ANGSD `-rf`:
+`/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/regions/autosomes_1-20.txt` (one scaffold name per line).
+
+**Sites in the original LD-pruned beagle file** (`ANGSDresults/GLF_2/ngsLD_25kb/PCA_LDpruned.beagle.gz`; marker names like `HiC_scaffold_1_91`):
+
+| Scaffolds | Sites | % |
+|---|---|---|
+| HiC_scaffold_1–20 (autosomes) | 688,194 | 95.8 |
+| HiC_scaffold_21 (X) | 30,181 | 4.2 |
+| HiC_scaffold_22 (Y) and unplaced scaffolds | 0 | 0 |
+| Total | 718,375 | 100 |
+
+The original ANGSD run was already limited to scaffolds 1–21, so only the X needs removing.
+
+| \# | Analysis | Redo? | How | Status |
+|---|---|---|---|---|
+| 1 | ngsRelate | yes (required for Step 7) | rerun the ANGSD genotype-likelihood step with `-rf` (scaffolds 1–20), then ngsRelate; repeat the Step 1.3 check | to do |
+| 2 | PCA (PCAngsd) | yes | filtered beagle `PCA_LDpruned_autosomes.beagle.gz` is ready (log §1); rerun | input ready |
+| 3 | NGSadmix | *S. attenuata*-only: yes (malformed file + X). All-species: already done without the X (`ngsadmix_NoX.sh`) | new *S. attenuata*-only beagle files (log §1b); K = 1–10, 10 replicates; check Q-plots by sex | waiting for ANGSD |
+| 4 | F~ST~ (GoM vs ATL) | yes | rerun SAF/realSFS restricted to scaffolds 1–20 (sex ratios differ between regions) | to do |
+| 5 | PSMC | **yes** (BED included scaffold 21, the Y and unplaced scaffolds; confirmed 1 Dec) | restrict to scaffolds 1–20, preferably by extracting them from the existing consensus FASTQ, then rerun PSMC + bootstraps (log §6) | to do |
+| 6 | Heterozygosity, ROH, other genome-wide diversity statistics | yes, if reported | restrict to scaffolds 1–20 | to do |
+
+Suggested order: 1 → 2–3 → 4 → 5–6. The beagle filter (below) comes first because PCA and NGSadmix both use it.
+
+
+**Expected outcome:** the panmixia conclusion will probably hold, since the X is a small part of the genome. The corrected kinship values matter for the sex-biased dispersal tests, and using one autosomal site set throughout keeps the methods consistent.
+
+## Rerun log
+
+### 1. Region file and autosome-only beagle file
+
+Region file (run on the SEDNA login node):
+
+```{bash}
+#| eval: false
+mkdir -p /scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/regions
+cd /scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/regions
+for i in $(seq 1 20); do echo "HiC_scaffold_${i}"; done > autosomes_1-20.txt
+```
+
+Site counts per scaffold in the original beagle file (results in the table above):
+
+```{bash}
+#| eval: false
+zcat /scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/GLF_2/ngsLD_25kb/PCA_LDpruned.beagle.gz | \
+  tail -n +2 | cut -f1 | sed 's/_[0-9]*$//' | sort | uniq -c | sort -k2,2V
+```
+
+Filtering to scaffolds 1–20. The header line is kept; marker names look like `HiC_scaffold_1_91`:
+
+```{bash}
+#| eval: false
+cd /scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/GLF_2/ngsLD_25kb
+zcat PCA_LDpruned.beagle.gz | \
+  awk 'NR==1 || $1 ~ /^HiC_scaffold_([1-9]|1[0-9]|20)_[0-9]+$/' | \
+  gzip > PCA_LDpruned_autosomes.beagle.gz
+```
+
+Verification (expected: 688,195 lines including the header; scaffolds 1–20 only):
+
+```{bash}
+#| eval: false
+zcat PCA_LDpruned_autosomes.beagle.gz | wc -l
+zcat PCA_LDpruned_autosomes.beagle.gz | tail -n +2 | cut -f1 | sed 's/_[0-9]*$//' | sort -u | sort -V
+```
+
+Result (30 Nov 2026): **verified**. `PCA_LDpruned_autosomes.beagle.gz` has 688,195 lines (688,194 sites plus the header), exactly as expected, and contains HiC_scaffold_1–20 only. Saved alongside the original in `ANGSDresults/GLF_2/ngsLD_25kb/`.
+
+### 1b. *S. attenuata*-only, autosome-only genotype likelihoods (ANGSD)
+
+New inputs for ngsRelate, PCAngsd and NGSadmix: two ANGSD runs (158 and 154 animals) at the LD-pruned SNP set, scaffolds 1–20, with `-minMapQ 20 -minQ 20`. Outputs go to `ANGSDresults/GLF_2/autosomes/`.
+
+Existing lists checked first: `ANGSD_bams.txt` (190 BAM paths) and `ANGSDresults/bcf/Satt_GOMxATL_154.txt` (154 BAM paths) both lack a final newline (`wc -l` reports 189 and 153), and `chrs.txt` (the original `-rf`) lists HiC_scaffold_1–21.
+
+**Step 1: build and check the BAM lists** (`scripts/make_bamlists_autosomes.sh`, login node). The hybrid check was added after the first run and run separately the same evening.
+
+```{bash}
+#| eval: false
+#!/bin/bash
+# Build and check the BAM lists for the autosome-only ANGSD reruns.
+#   bams_Satt154.txt : final GoM + ATL set (from Satt_GOMxATL_154.txt)
+#   bams_Satt158.txt : the 154 + the 4 Eastern Tropical Pacific animals
+# Run on the login node (quick). Nothing is overwritten except the two new lists.
+
+BASEDIR=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned
+OUTDIR=$BASEDIR/ANGSDresults/GLF_2/autosomes
+mkdir -p $OUTDIR
+
+# 154: copy the existing list, guaranteeing a final newline and no blank lines
+sed -e '$a\' $BASEDIR/ANGSDresults/bcf/Satt_GOMxATL_154.txt | grep -v '^\s*$' > $OUTDIR/bams_Satt154.txt
+
+# 158: the 154 plus the 4 Pacific animals
+cp $OUTDIR/bams_Satt154.txt $OUTDIR/bams_Satt158.txt
+for id in 1Satt003 1Satt004 1Satt005 1Satt006; do
+  echo "$BASEDIR/${id}_clipped_realigned.bam" >> $OUTDIR/bams_Satt158.txt
+done
+
+# ---- checks ----
+for f in bams_Satt154.txt bams_Satt158.txt; do
+  L=$OUTDIR/$f
+  echo "== $f"
+  echo "  lines: $(wc -l < $L)   unique: $(sort -u $L | wc -l)"
+  echo "  8Satt132 (should be 0): $(grep -c '/8Satt132_' $L)   8Satt133 (should be 1): $(grep -c '/8Satt133_' $L)"
+  echo "  Pacific 1Satt003-006: $(grep -c '/1Satt00[3-6]_' $L)"
+  echo "  missing BAMs: $(while read b; do [ -s "$b" ] || echo "$b"; done < $L | wc -l)"
+  echo "  missing BAM indexes: $(while read b; do [ -s "$b.bai" ] || [ -s "${b%.bam}.bai" ] || echo "$b"; done < $L | wc -l)"
+  echo "  non-S. attenuata names (Sfro/Slon, should be 0): $(grep -c -E '/(Sfro|1Slon|AJ|EH|OC|99[0-9]{3}ATL)' $L)"
+  echo "  putative hybrids (should be 0): $(grep -c -E '/(9938GOM|Sfro066|Sfro080|Sfro166|94106GOM|99270ATL|D2BC075|D2BC122|Satt001|Satt002|Satt003|Satt005|Satt007)_' $L)"
+done
+echo "Expected: 154 lines / 154 unique / 0 / 1 / 0 Pacific; 158 lines / 158 unique / 0 / 1 / 4 Pacific; no missing files; 0 hybrids."
+```
+
+Result (30 Nov 2026): **all checks passed.**
+
+- 154 list: 154 lines, all unique; 8Satt132 absent, 8Satt133 present; 0 Pacific animals.
+- 158 list: 158 lines, all unique; 8Satt132 absent, 8Satt133 present; 4 Pacific animals.
+- No missing BAMs or indexes; no *S. frontalis* or *S. longirostris*.
+- Putative hybrids: 0 in both lists.
+
+**Step 2: ANGSD** (`scripts/angsd_autosomes_Satt.sh`, SLURM array: 1 = 158, 2 = 154):
+
+```{bash}
+#| eval: false
+#!/bin/bash
+#SBATCH -D /scratch2/nvollmer/log
+#SBATCH --mail-type=END
+#SBATCH --mail-user=nicole.vollmer@noaa.gov
+#SBATCH --partition=himem
+#SBATCH --cpus-per-task=6
+#SBATCH --mem=200G
+#SBATCH --time=7-00
+#SBATCH --job-name=angsd_auto_Satt
+#SBATCH --output=%x.%A.%a.out
+#SBATCH --error=%x.%A.%a.err
+#SBATCH --array=1-2          # 1 = 158 animals (incl. Pacific), 2 = 154 animals (GoM + ATL)
+
+# Autosome-only, S. attenuata-only genotype likelihoods at the LD-pruned SNP set.
+# Same command as angsdPCA.sh except:
+#   - BAM list: 158 or 154 S. attenuata (not all 190 samples)
+#   - -rf autosomes_1-20.txt (was chrs.txt = scaffolds 1-21, i.e. incl. the X)
+#   - -minMapQ 20 -minQ 20 (same read filters as SNP discovery in angsdPCAall.sh)
+#   - -P 6 threads; new output folder and names (nothing is overwritten)
+
+module load bio/angsd/0.940
+
+BASEDIR=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned
+REF=/scratch2/nvollmer/refseq/Stenella_attenuata_HiC.fasta
+SNPLIST=$BASEDIR/ANGSDresults/GLF_2/ngsLD_25kb/AllScaffolds_snps.list   # already indexed by angsdPCA.sh
+RF=$BASEDIR/ANGSDresults/regions/autosomes_1-20.txt
+OUTDIR=$BASEDIR/ANGSDresults/GLF_2/autosomes
+
+if [ "$SLURM_ARRAY_TASK_ID" -eq 1 ]; then SET=Satt158; else SET=Satt154; fi
+BAMS=$OUTDIR/bams_${SET}.txt
+echo "Set: $SET   BAMs: $(wc -l < $BAMS)   start: $(date)"
+
+angsd -b $BAMS -anc $REF -out $OUTDIR/PCA_LDpruned_autosomes_${SET} \
+    -minMapQ 20 -minQ 20 \
+    -GL 1 -doGlf 2 -doMajorMinor 3 -doMAF 1 -doPost 1 -doIBS 1 -doCounts 1 -doCov 1 -makeMatrix 1 \
+    -rf $RF -sites $SNPLIST -P 6
+
+echo "Finished $SET: $(date)"
+```
+
+Result:
+
+- **First submission (job 210358, 30 Nov 2026) failed immediately:** `[getFilenames] -> Problems opening file: .../regions/autosomes_1-20.txt`. The region file had not been created at that path.
+- **Fix:** created it with the commands in log §1 and verified it (20 lines, HiC_scaffold_1 to HiC_scaffold_20), then resubmitted.
+- **Second submission (job 210360, 30 Nov 2026 16:33 CST):** both array tasks running on himem01 (210360_1 = 158, 210360_2 = 154). **Cancelled** (`scancel 210360`) after it became clear the single-job design would take ~6 days; replaced by the per-scaffold array (job 210362). A later `squeue` showed only 210362 tasks, confirming the cancellation.
+- **Progress check, 30 Nov 16:37 CST (~4 min after start):** both tasks writing at HiC_scaffold_1, about 1.0 Mb. The early speed (about 0.25 Mb/min over about 2.2 Gb of scaffolds 1–20) projects to about 6 days, close to the 7-day limit, though start-up overhead makes early speed an underestimate. **Recheck on the morning of 1 Dec** with `tail -1 /scratch2/nvollmer/log/angsd_auto_Satt.210360.{1,2}.err`. If the tasks are well past HiC_scaffold_4, they're on track; if they're still on scaffold 1–2, switch to running each scaffold separately.
+- **Expected run time:** the original `angsdPCA.sh` (190 BAMs, scaffolds 1–21, no `-P`) took 532,676 s (about 6.2 days) of wall time and 530,687 s of CPU time, so it ran essentially single-threaded (from the end of `PCA_LDpruned.arg`). The reruns read about 80% as much data and use `-P 6`, so roughly 1.5–4 days per task is expected, with both tasks running in parallel, within the 7-day limit. Splitting by scaffold would be faster but adds a file-joining step, so the reruns were left as single jobs.
+
+- **Switched to one scaffold per job (30 Nov 2026):** the single-job design copied from `angsdPCA.sh` processes scaffolds one after another, which is why it took about 6 days. The earlier per-scaffold array runs (`angsd.sh`, `angsd_bcf.sh`; one scaffold per task) finished in about 1.5 days. Job 210360 was cancelled (`scancel 210360`) and replaced by a per-scaffold array (40 tasks = 2 sets × 20 scaffolds). `-doIBS`/`-doCov`/`-makeMatrix` were dropped because whole-genome matrices can't be joined from per-scaffold runs; the PCA will use PCAngsd.
+
+`scripts/angsd_autosomes_Satt_byScaffold.sh` (updated 1 Dec with the success check):
+
+```{bash}
+#| eval: false
+#!/bin/bash
+#SBATCH -D /scratch2/nvollmer/log
+#SBATCH --mail-type=END
+#SBATCH --mail-user=nicole.vollmer@noaa.gov
+#SBATCH --partition=standard
+#SBATCH --cpus-per-task=6
+#SBATCH --mem=70G
+#SBATCH --time=48:00:00
+#SBATCH --job-name=angsd_auto_scaf
+#SBATCH --output=%x.%A.%a.out
+#SBATCH --error=%x.%A.%a.err
+#SBATCH --array=1-40%20      # tasks 1-20 = Satt158 scaffolds 1-20; tasks 21-40 = Satt154 scaffolds 1-20; 20 at a time
+
+# Autosome-only, S. attenuata-only genotype likelihoods at the LD-pruned SNP set, one scaffold per task.
+# Same ANGSD settings as angsd_autosomes_Satt.sh (= angsdPCA.sh + -minMapQ 20 -minQ 20) except:
+#   - one scaffold per task (-r) instead of -rf, so the scaffolds run in parallel
+#   - -doIBS / -doCov / -makeMatrix dropped (whole-genome matrices can't be joined from scaffolds; PCA will use PCAngsd)
+# Per-scaffold outputs are joined afterwards with join_autosomes_Satt.sh.
+# Rerun of failed tasks (1 Dec 2026): 14 tasks ran out of memory at 70G; resubmit only those, e.g.
+#   sbatch --array=1,2,4,5,6,7,10,15,17,21,26,27,30,35 --partition=himem --mem=<N>G angsd_autosomes_Satt_byScaffold.sh
+
+module load bio/angsd/0.940
+
+BASEDIR=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned
+REF=/scratch2/nvollmer/refseq/Stenella_attenuata_HiC.fasta
+SNPLIST=$BASEDIR/ANGSDresults/GLF_2/ngsLD_25kb/AllScaffolds_snps.list   # already indexed
+OUTDIR=$BASEDIR/ANGSDresults/GLF_2/autosomes
+mkdir -p $OUTDIR/by_scaffold
+
+if [ "$SLURM_ARRAY_TASK_ID" -le 20 ]; then SET=Satt158; N=$SLURM_ARRAY_TASK_ID
+else SET=Satt154; N=$((SLURM_ARRAY_TASK_ID - 20)); fi
+SCAF=HiC_scaffold_${N}
+BAMS=$OUTDIR/bams_${SET}.txt
+echo "Task $SLURM_ARRAY_TASK_ID: set $SET ($(wc -l < $BAMS) BAMs), $SCAF, start $(date)"
+
+angsd -b $BAMS -anc $REF -out $OUTDIR/by_scaffold/${SET}_${SCAF} \
+    -minMapQ 20 -minQ 20 \
+    -GL 1 -doGlf 2 -doMajorMinor 3 -doMAF 1 -doPost 1 -doCounts 1 \
+    -r ${SCAF}: -sites $SNPLIST -P 6
+STATUS=$?
+
+# Only report success if ANGSD exited cleanly AND wrote its completion line to the .arg file
+if [ $STATUS -eq 0 ] && grep -q "ALL done" $OUTDIR/by_scaffold/${SET}_${SCAF}.arg; then
+  echo "Finished $SET $SCAF: $(date)"
+else
+  echo "FAILED $SET $SCAF (angsd exit $STATUS): $(date)"
+  exit 1
+fi
+```
+
+Joining and checking (`scripts/join_autosomes_Satt.sh`; updated 1 Dec with completeness and gzip checks; tested on mock data):
+
+```{bash}
+#| eval: false
+#!/bin/bash
+# Join the 20 per-scaffold ANGSD outputs (beagle + mafs) for each set into one file per set, then check them.
+# Run on the login node (or a short job) after all 40 tasks of angsd_autosomes_Satt_byScaffold.sh have finished.
+
+OUTDIR=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/GLF_2/autosomes
+cd $OUTDIR
+
+for SET in Satt158 Satt154; do
+  echo "===== $SET"
+  # all 20 per-scaffold outputs must exist, be complete and be intact
+  missing=0
+  for N in $(seq 1 20); do
+    for ext in beagle.gz mafs.gz; do
+      [ -s by_scaffold/${SET}_HiC_scaffold_${N}.$ext ] || { echo "  MISSING: ${SET}_HiC_scaffold_${N}.$ext"; missing=1; }
+    done
+    # ANGSD writes "[ALL done]" to the .arg file only when a run completes; no line = killed/incomplete
+    grep -q "ALL done" by_scaffold/${SET}_HiC_scaffold_${N}.arg 2>/dev/null || { echo "  INCOMPLETE (no 'ALL done' in .arg): ${SET}_HiC_scaffold_${N}"; missing=1; }
+    # gzip files cut off mid-write fail the integrity test
+    for ext in beagle.gz mafs.gz; do
+      [ -s by_scaffold/${SET}_HiC_scaffold_${N}.$ext ] && ! gzip -t by_scaffold/${SET}_HiC_scaffold_${N}.$ext 2>/dev/null && { echo "  CORRUPT gzip: ${SET}_HiC_scaffold_${N}.$ext"; missing=1; }
+    done
+  done
+  [ $missing -eq 0 ] || { echo "  -> not joining $SET"; continue; }
+
+  # header from scaffold 1, then data lines (no headers) from scaffolds 1..20 in numeric order
+  for ext in beagle mafs; do
+    { zcat by_scaffold/${SET}_HiC_scaffold_1.$ext.gz | head -1
+      for N in $(seq 1 20); do zcat by_scaffold/${SET}_HiC_scaffold_${N}.$ext.gz | tail -n +2; done
+    } | gzip > PCA_LDpruned_autosomes_${SET}.$ext.gz
+  done
+
+  # ---- checks ----
+  n=$(wc -l < bams_${SET}.txt)
+  echo "  individuals expected: $n  -> beagle fields expected per line: $((3 + 3*n))"
+  echo "  beagle field counts (count fields):"
+  zcat PCA_LDpruned_autosomes_${SET}.beagle.gz | awk -F'\t' '{print NF}' | sort | uniq -c
+  echo "  beagle data lines with empty first field (should be 0): $(zcat PCA_LDpruned_autosomes_${SET}.beagle.gz | tail -n +2 | awk -F'\t' '$1==""' | wc -l)"
+  nb=$(zcat PCA_LDpruned_autosomes_${SET}.beagle.gz | tail -n +2 | wc -l)
+  nm=$(zcat PCA_LDpruned_autosomes_${SET}.mafs.gz | tail -n +2 | wc -l)
+  echo "  sites: beagle $nb, mafs $nm (must be equal; at most 688,194)"
+  echo "  beagle markers that don't match mafs chromo_position line by line (should be 0): $(paste \
+      <(zcat PCA_LDpruned_autosomes_${SET}.beagle.gz | tail -n +2 | cut -f1) \
+      <(zcat PCA_LDpruned_autosomes_${SET}.mafs.gz | tail -n +2 | awk -F'\t' '{print $1"_"$2}') | awk '$1!=$2' | wc -l)"
+  echo "  scaffolds present, in file order:"
+  zcat PCA_LDpruned_autosomes_${SET}.beagle.gz | tail -n +2 | cut -f1 | sed 's/_[0-9]*$//' | uniq -c | awk '{printf "    %s %s\n", $2, $1}'
+done
+```
+
+Result: submitted as **job 210362** (30 Nov 2026, about 16:45 CST). On the standard partition, 9 tasks started at once (each on its own node) and the rest waited for resources.
+
+- **Progress check after 3 min 48 s:** tasks 1–9 were at 1.2–1.5 Mb into their scaffolds, about 0.35 Mb/min per task including start-up. That's about 7.5 h for the longest scaffold (HiC_scaffold_1, 163 Mb) and about 200 task-hours for both sets.
+- **Expected finish:** about 22–24 h with 9 tasks running at once, or about 12–15 h if up to 20 run.
+- **Memory, about 16:52 CST:** `sstat` reported MaxRSS of about 67 GB for every running task, essentially at the 70 GB request. Each standard node has 95 GB and 20 CPUs; the other user's nodes had 51.2 GB reserved, so no further 70 GB task fitted, which is why only 9 ran at once. All tasks kept running and progressing with no out-of-memory failures, so the high MaxRSS is most likely the file cache from reading the BAMs being counted, not ANGSD's real use. The memory request was left unchanged.
+- **Progress, about 16:53 CST:** tasks 1–9 at 3.2–3.8 Mb, about 0.45 Mb/min per task after start-up. Updated finish estimate: about 15–18 h from submission (morning to midday, 1 Dec).
+- **Outcome (checked 1 Dec 2026, 07:22 CST):** 26 of 40 tasks completed (1 h 43 min to 7 h). **14 failed with `OUT_OF_MEMORY` at 70 GB**, after 30 min to 5.5 h:
+  - 158 set: tasks 1, 2, 4, 5, 6, 7, 10, 15, 17 (scaffolds 1, 2, 4, 5, 6, 7, 10, 15, 17)
+  - 154 set: tasks 21, 26, 27, 30, 35 (scaffolds 1, 6, 7, 10, 15)
+- **What this showed:**
+  - The ~67 GB MaxRSS seen on 30 Nov was real ANGSD memory use, not file cache.
+  - The original script printed "Finished" even after ANGSD was killed, so `grep Finished` wrongly counted 40/40.
+  - The failed tasks left incomplete output files.
+- **Fixes (1 Dec):**
+  1. The ANGSD script now reports "Finished" only if ANGSD exits 0 and writes `[ALL done]` to its `.arg` file; otherwise it reports FAILED and exits 1.
+  2. The join script now refuses to join a set if any scaffold lacks `[ALL done]` in its `.arg` or has a corrupt gzip. Tested on mock data with a simulated killed task and a truncated file: both were caught and no joined files were written.
+  3. The incomplete outputs of the 14 failed tasks are moved aside (to `by_scaffold/failed_oom_210362/`), and only those 14 are resubmitted with more memory on himem.
+- **Resubmission, job 211039 (1 Dec, about 07:25 CST):**
+  - Command: `sbatch --array=1,2,4,5,6,7,10,15,17,21,26,27,30,35 --partition=himem --mem=200G angsd_autosomes_Satt_byScaffold.sh`.
+  - himem was completely free: 4 nodes × 24 CPUs × about 1.5 TB, so up to 4 tasks per node.
+  - After a few minutes, all 14 tasks were at MaxRSS 67–70 GB, the same fast early rise as in job 210362. Memory growth after that determines whether 200 GB is enough (it needs to stay below about 18 GB/h over about 7 h). Recheck about 1 h after start.
+- **Job 211039 finished** (reported by NV, 1 Dec 2026 evening; run output not yet seen). Whether every task completed cleanly is checked by the join script, which refuses to join if any scaffold lacks `[ALL done]` or has a corrupt gzip.
+- **Joining and checks: done, all passed (2 Dec 2026).** `join_autosomes_Satt.sh` was run as a SLURM job (job 211071; 1 CPU, 8 GB) rather than on the login node.
+
+| Check | Satt158 | Satt154 |
+|---|---|---|
+| fields per line (all 688,195 lines, header included) | 477 (= 3 + 3 × 158) | 465 (= 3 + 3 × 154) |
+| data lines with an empty first field | 0 | 0 |
+| sites, beagle / mafs | 688,194 / 688,194 | 688,194 / 688,194 |
+| beagle markers not matching mafs `chromo_position` | 0 | 0 |
+| scaffolds | HiC_scaffold_1–20 only, in order | identical per-scaffold counts |
+
+  Per-scaffold site counts (both sets): 1: 55,208; 2: 53,544; 3: 52,416; 4: 43,551; 5: 42,384; 6: 39,998; 7: 35,744; 8: 34,922; 9: 32,610; 10: 33,562; 11: 33,223; 12: 32,218; 13: 27,731; 14: 28,015; 15: 28,434; 16: 28,834; 17: 24,600; 18: 24,191; 19: 18,524; 20: 18,485. They sum to 688,194, the same as the original autosome-only file (§1), so no site was lost in either set. The join script also confirmed `[ALL done]` and intact gzip for all 40 scaffold outputs, so the 14 resubmitted tasks (job 211039) completed.
+
+- **Set files renamed (2 Dec 2026).** `Satt154` → `Satt_GOMxATL_154` and `Satt158` → `Satt_GOMxATL_ETP_158`, because names like Satt154 could be mistaken for a lab ID; the animal 8Satt154 exists. Entries above this point use the old names.
+  - The search patterns matched set names only (`Satt15[48]_*`, `*_Satt15[48].*`, `bams_Satt15[48].txt`), so files for 8Satt154 could not match. The old → new map is saved as `rename_map.tsv` / `rename_map_final.tsv` in the autosomes folder.
+  - Eight leftover files from the cancelled single-job run (job 210360) were found at the top level: `PCA_LDpruned_autosomes_Satt15[48].{arg,covMat,ibs.gz,ibsMat}`. Their `.covMat`, `.ibs.gz` and `.ibsMat` are 0 bytes, each `.arg` is 8,192 bytes with no `ALL done`, and they are timestamped 30 Nov 14:34. SEDNA's clock appears to be Pacific time, so that is 16:34 Central, one minute after job 210360 was submitted. They are incomplete, so they were moved unchanged to `cancelled_210360_partial/` instead of being renamed. (Its joined `.beagle.gz`/`.mafs.gz` had already been overwritten by the join.)
+  - 168 files renamed with `mv -n`: 120 per-scaffold outputs (40 × beagle, mafs, arg), 42 in `by_scaffold/failed_oom_210362/` (14 × 3), the 2 BAM lists and the 4 joined files. Afterwards, no old-named files remain outside `cancelled_210360_partial/`.
+  - **Inputs for the reruns:**
+    - `PCA_LDpruned_autosomes_Satt_GOMxATL_154.beagle.gz` (196 MB) and `.mafs.gz`
+    - `PCA_LDpruned_autosomes_Satt_GOMxATL_ETP_158.beagle.gz` (200 MB) and `.mafs.gz`
+    - `bams_Satt_GOMxATL_154.txt` and `bams_Satt_GOMxATL_ETP_158.txt`
+  - Scripts updated to the new set names (`sed`, after `grep` showed every match was a set name): `make_bamlists_autosomes.sh`, `angsd_autosomes_Satt_byScaffold.sh` and `join_autosomes_Satt.sh` in `/scratch2/nvollmer/scripts/` (no old names left), and the same in the local copies for GitHub. `angsd_autosomes_Satt.sh` (the superseded single-job script) is not on SEDNA; the local copy is the only one, also updated. The BAM list `ANGSDresults/bcf/Satt_GOMxATL_154.txt` already had a safe name and was unchanged.
+  - `angsd_autosomes_Satt_byScaffold.sh` on SEDNA still has `#SBATCH --partition=standard` and `#SBATCH --mem=70G`. Job 211039's himem/200G came from the `sbatch` command line (recorded above), which overrides the header. The script as committed reproduces job 210362; the resubmission is reproduced with that command.
+
+**Earlier no-X work (from the GitHub repo and a previous Gemini session summary; reconciled 1 Dec 2026):**
+
+- **All-species NGSadmix without the X: done previously, no X rerun needed** (if the run completed).
+  - `ngsadmix_NoX.sh` read `PCA_LDpruned_noScaf21.beagle.gz`, made with `zgrep -v "HiC_scaffold_21_"` from the correctly formatted 190-sample beagle file.
+  - The file has 688,194 sites, identical to the scaffold 1–20 filter in log §1; NGSadmix kept 675,053 after its internal MAF/missingness filters.
+  - K = 1–10, 10 replicates; outputs in `ngsadmix/AllSamples_noX/NoX_PCA_LDpruned_K*_rep*_out.*`. All 100 runs completed: every log contains a final `best like` value (checked 1 Dec 2026). **No rerun needed.**
+  - These results include all species and the hybrids, so they belong with the hybrid analyses. They do not replace the *S. attenuata*-only NGSadmix.
+- **admixtools (f3/f4-ratio, run in R on N. Vollmer's PC): CONFIRMED X-free (1 Dec 2026).** `admixtools_lite.bim` contains only HiC_scaffold_1–20 (1,019,048 SNPs; checked with `table(read.table("admixtools_lite.bim")$V1)` on the copy in `G:/My Drive/.../Satt_WGS/WGS Analysis/Admixtools2/`, assumed identical to the `C:` copy named in the script). No rerun needed for the X. How the input was built:
+  - `bcf_merge.sh` concatenates the per-scaffold ANGSD BCFs listed in `bcf_list_noX.txt` into `merged_data_noX.bcf.gz`.
+  - `bcf_plink.sh` keeps biallelic SNPs, converts to PLINK, LD-prunes (`--indep-pairwise 50 5 0.1`) and writes `admixtools_ready`.
+  - `plink_thin.sh` removes the animals in `relatives_to_remove.txt`, keeps 2% of SNPs (`--thin 0.02`) and writes `admixtools_lite`.
+  - **Confirmation (all resolved 1 Dec):**
+    - ~~Check the actual files' `.bim`~~ **Done:** `admixtools_lite.bim` (the file used) has HiC_scaffold_1–20 only. (`admixtools_ready.bim` was not checked separately; not needed, since `admixtools_lite` is derived from it and is what the analysis used.)
+    - ~~`bcf_list_noX.txt` should list scaffolds 1–20 only~~ Not checked directly; made unnecessary by the `.bim` check of the actual input.
+    - ~~The R script should load one of these two files~~ **Confirmed:** `Admixtools2.R` uses `prefix <- ".../Admixtools2/admixtools_lite"` in `extract_f2(pref = prefix, outdir = f2_dir, auto_only = FALSE, maxmiss = 0.05)`; the folder (with `f2_data`) was later moved from C: to G:.
+  - **To check (hybrid analyses):** where `relatives_to_remove.txt` came from. If it came from the old ngsRelate results, it may have removed animals because of the sex or malformed-file artefacts.
+- **Genome scans (F~ST~, Tajima's D, π; GoM vs ATL): provisional.** The earlier scan reported an F~ST~ peak of about 0.18 on scaffold 15, secondary peaks on scaffolds 2, 5 and 7, and Tajima's D of about 4 on the X.
+  - These were run before the X was separated, with only 9 ATL animals (single-window F~ST~ is very noisy), and with unconfirmed group membership (hybrids? the duplicate?).
+  - The X result is consistent with the ploidy artefact.
+  - If needed, redo them on scaffolds 1–20 with the final 154 animals. Not part of the main results for now.
+
+**Found in the GitHub repo (to reconcile with the reruns):**
+
+- `ngsadmix_NoX.sh`: NGSadmix K = 1–10 on `PCA_LDpruned_noScaf21.beagle.gz` (the 190-sample beagle with scaffold 21 removed using `zgrep -v`).
+- `bcf_merge.sh`: `merged_data_noX.bcf.gz` from `bcf_list_noX.txt`. **Resolved 1 Dec:** admixtools used `admixtools_lite`, built from this BCF, and is confirmed X-free.
+
+(Original single-job plan:) Expected outputs per set: `.beagle.gz`, `.mafs.gz`, `.covMat`, `.ibsMat`, `.arg`. Afterwards, check that each beagle header has 3 + 3 × n fields (n = 158 or 154), that data lines have the same number, and that no site is on HiC_scaffold_21.
+
+### 2. ngsRelate
+
+**Original run:** `ngsrelate -G PCA_LDpruned_SattOnly.beagle.gz -n 159 -f PCA_LDpruned.freq.gz -O ngsrelate_SattOnly_output` (module `bio/ngsrelate`; files in `ANGSDresults/GLF_2/ngsLD_25kb/`).
+
+**Problems found in the original inputs (30 Nov 2026):**
+
+| File | Header | Data lines | Individuals | Status |
+|---|---|---|---|---|
+| `PCA_LDpruned.beagle.gz` | 573 fields | 573 fields | 190 | correct |
+| `PCA_LDpruned_SattOnly.beagle.gz` (ngsRelate input) | 480 fields | 481 fields (empty first field) | 159 | **malformed** |
+| `ngsadmix/Satt_Only/PCA_LDpruned_SattOnly.beagle.gz` (*S. attenuata* NGSadmix input, `scripts/ngsadmix_satt.sh`) | 477 fields | 478 fields (empty first field) | 158 | **malformed** (different file: md5 differs) |
+| `PCA_LDpruned.freq.gz` | – | 718,375 lines, one frequency per line, no site names | – | same sites and order as the beagle files; **estimated from all 190 samples (confirmed)**: values equal the `knownEM` column of `PCA_LDpruned.mafs.gz` from the 190-sample `angsdPCA.sh` run (17 Aug 2025), with `nInd` up to 183; extracted 30 Oct 2025 |
+
+```{bash}
+#| eval: false
+zcat PCA_LDpruned_SattOnly.beagle.gz | head -3 | awk -F'\t' '{print NR": "NF" fields; first field = ["$1"]"}'
+zcat PCA_LDpruned.beagle.gz | head -3 | awk -F'\t' '{print NR": "NF" fields; first field = ["$1"]"}'
+```
+
+1. **Malformed beagle file.** Every data line in the *S. attenuata*-only beagle starts with an extra empty column. How the files were made was not found (likely a column-extraction step; unverified and immaterial, since the files are replaced). ngsRelate reads columns by position, so every individual's genotype likelihoods were read shifted by one value. The original ngsRelate results are therefore unreliable. Strong signals (the 8Satt132/8Satt133 duplicate, the distinct Pacific animals) were still detected, but fine-scale kinship values, including the sex pattern, may be partly artefactual.
+2. **Allele frequencies from the wrong reference set.** The frequency file matches the full 190-sample file site for site, so it was estimated from all species (**confirmed 1 Dec**: values equal the 190-sample `.mafs.gz` `knownEM` column; `nInd` up to 183). Relatedness among *S. attenuata* needs *S. attenuata*-only frequencies.
+
+3. **The *S. attenuata*-only NGSadmix input has the same defect** (a different file with 158 individuals; K = 1–10, 10 replicates, `-maxiter 10000`). The *S. attenuata* NGSadmix results, and the panmixia conclusion as it stands, must be redone from a correct file.
+
+**Which existing analyses are affected by the column shift** (assessed 30 Nov 2026):
+
+| Analysis | Input | Column shift? | Rerun needed? |
+|---|---|---|---|
+| ngsRelate | `PCA_LDpruned_SattOnly.beagle.gz` (159) | **yes** | yes (shift + X + all-species frequencies) |
+| *S. attenuata* NGSadmix, K = 1–10 | `ngsadmix/Satt_Only/PCA_LDpruned_SattOnly.beagle.gz` (158) | **yes** | yes (shift + X) |
+| *S. attenuata* PCA | full 190-sample covariance matrix subset to *S. attenuata* in R, then `eigen()` | no | yes (X, and see below) |
+| All-species PCA and NGSadmix (K = 2–6) | `PCA_LDpruned.beagle.gz` (190, correct format) | no | NGSadmix: **no** (a no-X version, K = 1–10, already exists and is complete); PCA: yes (X) |
+| F~ST~ (realSFS) | SAF files from BAMs | no | yes (X) |
+| PSMC / SMC++ | BAMs | no | PSMC: check whether scaffold 21 was included |
+| f3 / f4-ratio (admixtools) | `admixtools_lite` (PLINK, from `merged_data_noX.bcf.gz`) | no | **no** for the X (confirmed X-free, 1 Dec); method notes tracked with the hybrid analyses |
+
+The shift moved one of each individual's three likelihood values to the neighbouring individual, so the data were degraded rather than scrambled. Strong signals (the duplicate pair, the distinct Pacific animals, no major structure) survived, but fine-scale values (kinship, admixture proportions, likelihoods) are not reliable. Both affected analyses were already due for the X rerun.
+
+**Note on the original *S. attenuata* PCA:** subsetting a covariance matrix built from all 190 samples is not equivalent to an *S. attenuata*-only PCA. The matrix is centred on allele frequencies from all species, and many SNPs were selected because they vary between species. The rerun uses PCAngsd on the *S. attenuata*-only, autosome-only beagle file instead.
+
+**Plan for the rerun:** build a correctly formatted *S. attenuata*-only, autosome-only beagle file from the full 190-sample file. Estimate *S. attenuata*-only allele frequencies for the same sites. Use this file for ngsRelate, *S. attenuata* NGSadmix and *S. attenuata* PCA. Rerun ngsRelate, then repeat the Step 1.3 check from the mtDNA document.
+
+**Rerun (submitted 2 Dec 2026, ~09:19 CST):** `scripts/ngsrelate_autosomes_Satt.sh`, SLURM array 1–2 (1 = Satt_GOMxATL_154, 2 = Satt_GOMxATL_ETP_158). Settings are as in the original `scripts/ngsrelate.sh` (4 CPUs, 20 GB, 24 h; `ngsrelate -G … -n … -f …`). Changes:
+- Input: the joined autosome-only beagle files (checked above).
+- Frequencies: the `knownEM` column of each set's own `.mafs.gz` (*S. attenuata*-only, per set), found by column name.
+- `-z`: an ID file in BAM-list (= beagle column) order, so output rows carry animal names; supported by the SEDNA `bio/ngsrelate` module.
+- `-p 4`.
+- Outputs in `ANGSDresults/GLF_2/autosomes/ngsrelate/`.
+
+Pre-run checks passed for both tasks:
+- Satt_GOMxATL_154: 154 individuals (header 465 fields = 3 + 3 × 154); 688,194 sites in both beagle and frequency file.
+- Satt_GOMxATL_ETP_158: 158 individuals (477 fields); 688,194 / 688,194.
+
+**Result (2 Dec 2026):** both tasks completed (job 211072). The outputs have 11,781 and 12,403 pairs (all pairs) and 527,660–610,909 sites per pair. The Step 1 recheck is in `03_Stenella_mtDNA_analyses.qmd` 1.5:
+- the female excess is gone (X artefact, confirmed);
+- KING has a uniform positive baseline (median 0.034), so the KING "Cousins" class is not meaningful here; use `rab`;
+- no close relatives, so the final 154 stands;
+- Pacific animals distinct; clade P carriers ordinary;
+- a July 2009 / low-depth excess remains, best explained by sample quality.
+
+
+### 3. PCA (PCAngsd)
+
+*To do.*
+
+### 4. NGSadmix
+
+*To do.*
+
+### 5. F~ST~
+
+*To do.*
+
+### 6. PSMC check
+
+**Result (1 Dec 2026): the PSMC included the X, the Y and unplaced scaffolds.** The callable-regions BED (`/scratch2/nvollmer/psmc/masks/callable_regions_500bp.bed`) has 36,398 intervals on HiC_scaffold_21 and covers 31,596 scaffolds. SMC++ already used only the 20 autosomal scaffolds.
+
+**Sex and region are confounded in the PSMC samples:**
+
+| Region | Animals | Sexes |
+|---|---|---|
+| ATL | 7Satt014, 7Satt013, Satt008, 7Satt015 | 4 F |
+| GoM | 8Satt068, 515-01, 8Satt196, 8Satt040 | 3 M, 1 F |
+
+Males are hemizygous for the X (about 109 Mb, ~4% of the genome), so including it lowers male heterozygosity and estimated Ne. This would bias GoM curves relative to ATL. The effect is probably modest (the curves overlapped closely) but systematic.
+
+**Plan (not urgent):** restrict PSMC to HiC_scaffold_1–20. Preferred route: extract scaffolds 1–20 from the existing per-individual consensus FASTQ (`vcf2fq` output, one record per scaffold), e.g. with `seqtk subseq`, then rerun `fq2psmcfa`, PSMC and 100 bootstraps. This avoids redoing consensus calling. Alternative: filter the BED and rerun from consensus calling.
+
+### 7. Hybridization analyses (f3, f4-ratio, hybrid PCA)
+
+- **Updated 1 Dec 2026:** **confirmed** that the admixtools input (`admixtools_lite`) contains scaffolds 1–20 only, so the f3/f4-ratio results already exclude the X and **do not need rerunning for it**. Still to check: `relatives_to_remove.txt`, and the method notes below.
+- The hybrid PCA (if made from the 190-sample covariance matrix) did include the X.
+- **Method notes for the hybrid chat (from reading `Admixtools2.R`, 1 Dec):**
+  1. The f4-ratio denominator `f4(SLON, SATT_GoA; SATT_WNA, SFRO_sWNA)` uses two *S. attenuata* groups that the nuclear data show to be one panmictic population. If GoA and WNA barely differ, the denominator is near zero and the ratios are unstable (the summary already caps values at 0–100%). Check the denominator's estimate and Z, and reconsider the reference design.
+  2. Ratios are calculated for groups (e.g. `SUS_HYB_WNA`), not individual animals. Classifying hybrids (F1/backcross) needs per-individual estimates.
+- An X-vs-autosome ancestry comparison (a test of sex-biased hybridization, with males treated as haploid on the X) is planned separately.
+- Details will be tracked with the hybrid analyses.
+
+**GitHub check (2 Dec 2026, 16:10 CST; repo last updated by NV 15:50).**
+- Already there and up to date (differences are whitespace only): `01b_ngsrelate_autosomes_recheck.R`, `ngsrelate_autosomes_Satt.sh`, `mtDNA_05`–`mtDNA_15`.
+- `mtDNA_09` is in the repo as `mtDNA_09_haplotypes_tests.R`; the local name is `mtDNA_09_haplotype_tests.R`. Same content.
+- **Still to upload:**
+  - nuclear: `join_autosomes_Satt.sh` (repo has the old version, before set names were taken as arguments), `angsd_autosomes_All190_byScaffold.sh`, `subset_beagle_unrelated.sh`, `pcangsd_autosomes_Satt.sh`, `ngsadmix_autosomes_Satt.sh`, `pcangsd_01_plot_Satt.R`;
+  - mtDNA: `mtDNA_16_popart_network.py`, `mtDNA_16_draw_network.py`, `mtDNA_17_power.py`, `mtDNA_17_power.sh`, `mtDNA_18_power_summary.R`.
+- Not uploaded on purpose (never used): `01_relatedness_vs_depth.R`, `progress_byScaffold.sh`.
