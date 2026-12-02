@@ -47,17 +47,17 @@ for (ds in names(datasets)) {
   stopifnot(all(ids %in% rownames(dna)))
   dna <- dna[ids, ]
   cat("alignment:", nrow(dna), "sequences x", ncol(dna), "columns\n")
-
+  
   g <- sequence2gtypes(dna, strata = region, seq.names = ds, description = ds)
   g <- labelHaplotypes(g, use.indels = FALSE)
   unassigned <- getOther(g)$haps.unassigned[[ds]]
   stopifnot(is.null(unassigned) || nrow(unassigned) == 0)   # no N's in these data, so expect none
-
+  
   # haplotype count, to compare with mtDNA_04_datasets.py (106 / 95 / 26)
   n_haps <- length(unique(as.data.frame(g)[[ds]]))
   hap_check[[ds]] <- data.frame(dataset = ds, haplotypes_strataG = n_haps)
   cat("haplotypes (strataG, indels ignored):", n_haps, "\n")
-
+  
   # diversity per region and overall
   smry_st  <- summarizeLoci(g, by.strata = TRUE)
   smry_all <- summarizeLoci(g)
@@ -75,18 +75,18 @@ for (ds in names(datasets)) {
     h       = c(smry_st$haplotypic.diversity, smry_all$haplotypic.diversity),
     pi      = c(pi_st[as.character(smry_st$stratum)], pi_all)
   )
-
+  
   # differentiation (permutation test)
   ot  <- overallTest(g, nrep = nrep, model = dist_model, quietly = TRUE)
   res <- as.data.frame(ot$result)
   res$statistic <- rownames(res)
   diff_all[[ds]] <- data.frame(dataset = ds, res[res$statistic %in% c("PHIst", "Fst", "CHIsq"), ],
                                row.names = NULL)
-
+  
   # net divergence
   dA_all[[ds]] <- data.frame(dataset = ds, nd$between[, c("strata.1", "strata.2", "dA", "mean")],
                              row.names = NULL)
-
+  
   # fixed differences (sites where the two regions share no base), indels not counted
   fd <- fixedDifferences(g, count.indels = FALSE)
   fix_all[[ds]] <- data.frame(dataset = ds, fd$num.fixed, row.names = NULL)
