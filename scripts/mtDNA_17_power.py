@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """
-mtDNA_17_power.py  (v3, 2 Dec 2026)
+mtDNA_17_power.py  (v4, 3 Dec 2026)
+v4 (results of v3, job 211433, discarded):
+  (1) fastsimcoal writes every unmutated site as A (smoke test: 96% A), so TN93 base frequencies were absurd and
+      PHIst was NaN in up to 62% of datasets (CR500). Now each simulated site gets a random ancestral base: one of the
+      8 base relabellings that keep transitions as transitions (A<->G, C<->T), drawn per site. Which sequences differ
+      at which sites is unchanged; only the base labels change. Any remaining NaN now stops the run.
+  (2) Calibration: v3 set 2*N*mu = observed pi with N per population, so two populations held twice the observed
+      diversity. Now the total population is the same in every scenario (null: one population of 2N; others: two
+      of N) and mu = pi / (2 * 2N), so a well-mixed pair of populations matches the observed pi.
 v3: PHIST_SQUARE = True (strataG squares the TN93 distances: reproduces -0.0328 / -0.0507 exactly, either base-
     frequency source); fastsimcoal run with -S so the Arlequin files hold whole sequences, not only variable sites.
 v2: (1) fastsimcoal run without -x (in fsc 2.7, -x switches Arlequin output off); (2) validate shows four PHIst
@@ -25,8 +33,8 @@ Modes
   simulate  : one SLURM array task = one dataset x one ATL sample size; loops over all scenarios.
               Usage: mtDNA_17_power.py simulate <task 1-6> <outdir>
 
-Scenarios (N = 5000 haploid females per population; mutation rate set so that 2*N*mu = observed pi):
-  null      : one population (no differentiation)  -> false-positive rate, should be ~5%
+Scenarios (N = 5000 haploid females per population, 2N in total; mutation rate set so that 2*(2N)*mu = observed pi):
+  null      : one population of 2N (no differentiation)  -> false-positive rate, should be ~5%
   migration : two populations exchanging migrants, N*m = 25, 12, 6, 3, 2, 1, 0.5, 0.25 (long-standing split)
   split     : two populations split T generations ago, no gene flow, T/N = 0.005 ... 0.5
 For each scenario the 'true' PHIst is estimated from large samples (300 + 300 sequences, 50 replicates).
@@ -48,6 +56,7 @@ N_GOM     = 145
 N_ATL     = [9, 20, 50]                                         # 9 = real; 20, 50 = for comparison
 N_HAP     = 5000                                                # haploid population size per population
 TS_FRAC   = 0.9                                                 # fraction of mutations that are transitions
+N_TOTAL   = 2 * N_HAP                                           # same total population size in every scenario (v4)
 NM        = [25, 12, 6, 3, 2, 1, 0.5, 0.25]
 T_OVER_N  = [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5]
 NREP      = 200                                                 # simulated datasets per scenario
@@ -81,6 +90,19 @@ def to_array(seqs):
     m = LUT[np.frombuffer("".join(seqs).upper().encode("ascii"), dtype=np.uint8)].reshape(len(seqs), -1)
     ok = np.all(m >= 0, axis=0)
     return m[:, ok], int(ok.sum())
+
+# the 8 relabellings of A,C,G,T (0-3) that keep transitions (A<->G = 0<->2, C<->T = 1<->3) as transitions
+_R = [[0, 1, 2, 3], [2, 1, 0, 3], [0, 3, 2, 1], [2, 3, 0, 1]]
+RELABEL = np.array(_R + [[r[1], r[0], r[3], r[2]] for r in _R], dtype=np.int8)
+
+def relabel(a, rng):
+    """random ancestral base per site for fastsimcoal output (which writes unmutated sites as A): apply one of the 8
+       transition-preserving relabellings to each column. Differences between sequences are unchanged."""
+    P = RELABEL[rng.integers(0, 8, a.shape[1])]                 # L x 4
+    return P[np.arange(a.shape[1])[None, :], a]
+
+def base_freqs(a):
+    return np.bincount(a.ravel(), minlength=4) / a.size
 
 def tn93(a, freq_unique=None):
     """TN93 distances between all rows, as ape::dist.dna(model = "TN93"). Base frequencies from the unique
@@ -159,12 +181,12 @@ def find_fsc():
 
 def write_par(path, n0, n1, m, T, L, mu):
     """two populations of N_HAP haploid genes; migration m (both directions) since the split T generations ago;
-       ancestral population 2*N_HAP. n1 = 0 -> one population (null)."""
+       ancestral population 2*N_HAP. n1 = 0 -> one population of N_TOTAL = 2*N_HAP (null)."""
     if n1 == 0:
         txt = f"""//Number of population samples (demes)
 1
 //Population effective sizes (number of genes)
-{N_HAP}
+{N_TOTAL}
 //Sample sizes
 {n0}
 //Growth rates
@@ -278,22 +300,37 @@ def validate():
         print(f"   current setting (PHIST_SQUARE = {PHIST_SQUARE}, FREQ_UNIQUE = {FREQ_UNIQUE}):")
         print(f"{ds}: {L} columns; PHIst = {ph:.4f} (strataG {STRATAG[ds]['PHIst']}), p = {pph:.3f}; "
               f"chi2 = {c2:.1f} (strataG {STRATAG[ds]['chi2']}), p = {pc2:.3f}; pi = {pi:.6f} (Step 3: {OBS_PI[ds]}) -> {'MATCH' if ok else 'MISMATCH'}")
-    print("\n=== 2. fastsimcoal2 smoke test ===")
+    print("\n=== 2. fastsimcoal2 smoke test (v4: 20 replicates per model, both datasets) ===")
     fsc = find_fsc(); print("binary:", fsc)
     wd = os.path.abspath("power_smoketest"); os.makedirs(wd, exist_ok=True)
-    mu = OBS_PI["CR500"] / (2 * N_HAP)
-    write_par(os.path.join(wd, "smoke.par"), N_GOM, 9, 1 / N_HAP, 20 * N_HAP, SEQ_LEN["CR500"], mu)
     ok_fsc = True
-    for nm, (n0, n1, m, T) in {"smoke_null": (N_GOM + 9, 0, 0, 0), "smoke_mig": (N_GOM, 9, 1 / N_HAP, 20 * N_HAP),
-                               "smoke_split": (N_GOM, 9, 0, 250)}.items():
-        write_par(os.path.join(wd, f"{nm}.par"), n0, n1, m, T, SEQ_LEN["CR500"], mu)
-        arps = run_fsc(fsc, wd, nm, 2, SEED)
-        smp = read_arp(arps[0])
-        want = [n0] if n1 == 0 else [n0, n1]
-        good = [len(x) for x in smp] == want and len(smp[0][0]) == SEQ_LEN["CR500"]
-        ok_fsc &= good
-        print(f"{nm}: samples {[len(x) for x in smp]} (want {want}), sequence length {len(smp[0][0])}, "
-              f"pi {mean_pi(to_array(sum(smp, []))[0]):.5f} -> {'OK' if good else 'PROBLEM'}")
+    for ds in FASTA:
+        L, mu = SEQ_LEN[ds], OBS_PI[ds] / (2 * N_TOTAL)
+        print(f"{ds}: L = {L}, mu = {mu:.3e}, target pi = {OBS_PI[ds]}")
+        for nm, (n0, n1, m, T) in {"null": (N_GOM + 9, 0, 0, 0), "mig_Nm25": (N_GOM, 9, 25 / N_HAP, 20 * N_HAP),
+                                   "mig_Nm1": (N_GOM, 9, 1 / N_HAP, 20 * N_HAP), "split_0.05": (N_GOM, 9, 0, 250)}.items():
+            name = f"smoke_{ds}_{nm}".replace(".", "p")
+            write_par(os.path.join(wd, f"{name}.par"), n0, n1, m, T, L, mu)
+            arps = run_fsc(fsc, wd, name, 20, SEED)
+            raw_A, pis, phs, maxb, good = [], [], [], [], True
+            for f in arps:
+                smp = read_arp(f)
+                want = [n0] if n1 == 0 else [n0, n1]
+                good &= [len(x) for x in smp] == want and len(smp[0][0]) == L
+                a, _ = to_array(sum(smp, []))
+                raw_A.append(base_freqs(a)[0])
+                a = relabel(a, rng)
+                maxb.append(base_freqs(a).max()); pis.append(mean_pi(a))
+                lab = np.array([0] * N_GOM + [1] * 9)
+                phs.append(phist_perm(tn93(a), lab, 1, rng)[0])
+            finite = all(np.isfinite(phs))
+            pi_ok = True if nm in ("mig_Nm1", "split_0.05") else abs(np.mean(pis) / OBS_PI[ds] - 1) < 0.25
+            ok = good and finite and pi_ok and max(maxb) < 0.4
+            ok_fsc &= ok
+            print(f"   {nm:10s}: samples/length {'OK' if good else 'WRONG'}; A before relabelling {np.mean(raw_A):.2f}, "
+                  f"largest base share after {max(maxb):.2f}; mean pi {np.mean(pis):.5f}"
+                  f"{' (target ' + str(OBS_PI[ds]) + ')' if nm in ('null', 'mig_Nm25') else ' (above target, expected)'}; "
+                  f"PHIst finite {sum(np.isfinite(phs))}/20, mean {np.nanmean(phs):.3f} -> {'OK' if ok else 'PROBLEM'}")
     print("\nRESULT:", "ALL CHECKS PASSED" if ok_all and ok_fsc else "CHECK FAILED - do not run the simulations")
 
 def simulate(task, outdir):
@@ -302,7 +339,7 @@ def simulate(task, outdir):
     fsc = find_fsc()
     os.makedirs(outdir, exist_ok=True)
     wd = os.path.join(outdir, f"work_{ds}_ATL{n_atl}"); os.makedirs(wd, exist_ok=True)
-    L, mu = SEQ_LEN[ds], OBS_PI[ds] / (2 * N_HAP)
+    L, mu = SEQ_LEN[ds], OBS_PI[ds] / (2 * N_TOTAL)
     rng = np.random.default_rng(SEED + task)
     out = open(os.path.join(outdir, f"power_{ds}_ATL{n_atl}.csv"), "w")
     out.write("dataset,n_GoM,n_ATL,scenario,value,m,T,rep,PHIst,p_PHIst,chi2,p_chi2,pi\n")
@@ -322,8 +359,11 @@ def simulate(task, outdir):
             smp = read_arp(f)
             seqs = smp[0] + (smp[1] if len(smp) > 1 else [])
             a, _ = to_array(seqs)
+            a = relabel(a, rng)
             D = tn93(a)
             ph, pph = phist_perm(D, labels, NPERM, rng)
+            if not np.isfinite(ph):
+                sys.exit(f"ERROR: PHIst not finite ({ds}, {kind} {val}, rep {r}); base freqs {base_freqs(a).round(3)}")
             c2, pc2 = chi2_perm(["".join(map(str, x)) for x in a], labels, NPERM, rng)
             out.write(f"{ds},{N_GOM},{n_atl},{kind},{val},{m:.3e},{T},{r},{ph:.5f},{pph:.4f},{c2:.2f},{pc2:.4f},{mean_pi(a):.6f}\n")
         shutil.rmtree(os.path.join(wd, name), ignore_errors=True)
@@ -336,8 +376,11 @@ def simulate(task, outdir):
             arps = run_fsc(fsc, wd, nm2, NREP_TRUE, SEED + 1000 * task + 500 + k)
             lab2 = np.array([0] * 300 + [1] * 300); vals, pis = [], []
             for f in arps:
-                smp = read_arp(f); a, _ = to_array(smp[0] + smp[1])
-                vals.append(phist_perm(tn93(a), lab2, 1, rng)[0]); pis.append(mean_pi(a))
+                smp = read_arp(f); a, _ = to_array(smp[0] + smp[1]); a = relabel(a, rng)
+                v = phist_perm(tn93(a), lab2, 1, rng)[0]
+                if not np.isfinite(v):
+                    sys.exit(f"ERROR: large-sample PHIst not finite ({ds}, {kind} {val}); base freqs {base_freqs(a).round(3)}")
+                vals.append(v); pis.append(mean_pi(a))
             summ.write(f"{ds},{kind},{val},{np.mean(vals):.5f},{np.mean(pis):.6f}\n")
             shutil.rmtree(os.path.join(wd, nm2), ignore_errors=True)
         out.flush(); summ.flush()
