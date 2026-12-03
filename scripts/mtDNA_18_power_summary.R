@@ -9,7 +9,7 @@
 
 library(ggplot2)
 
-dir <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/mtDNA/Analyses/Power"
+dir <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/mtDNA/Analyses/power"
 setwd(dir)
 
 sims <- do.call(rbind, lapply(list.files(pattern = "^power_.*_ATL\\d+\\.csv$"), read.csv))
