@@ -1,4 +1,10 @@
-# mtDNA_23_sexbias_IBD.R  (v1, 3 Dec 2026)
+# mtDNA_23_sexbias_IBD.R  (v2.1, 3 Dec 2026)
+# v2.1 (NV): colour legend added (female / male / all pairs). The figure block reads Step7_IBD_by_sex.csv, so it can be
+#   run on its own (from the line starting '# ---- figure (v2.1' to the end) without repeating the permutations.
+# v2 (figure only; statistics, seed and order unchanged, so all numbers reproduce v1): the figure now shows the tested
+#   quantity, IBD strength by sex with the central 90% of its permutation null (upper end = one-tailed 5% threshold), instead of raw class means (which were
+#   dominated by the D/P lineages and by sparse end classes; Claude's check, record 7.4). The distance-class table is
+#   still written (CSV only).
 # mtDNA Step 7, part 3 (design decided by NV, 3 Dec 2026): isolation by distance by sex within the Gulf of Mexico,
 # without drawing boundaries. Female philopatry predicts a stronger increase of genetic difference with distance
 # among females than among males, for mtDNA and for nuclear relatedness.
@@ -15,7 +21,7 @@
 #
 # Inputs in `dir`: Stenella_all190_mafft_edited_v1_complete.fasta, Stenella_all190_mafft_edited_v1_CR500.fasta,
 #   Satt_GOMxATL_154_samples.csv, ngsrelate_autosomes_Satt_GOMxATL_154
-# Outputs: Step7_IBD_by_sex.csv, Step7_IBD_distance_classes.csv, Step7_IBD_by_sex.pdf
+# Outputs: Step7_IBD_by_sex.csv (v2 adds null_lo, null_hi), Step7_IBD_distance_classes.csv, Step7_IBD_by_sex.pdf
 
 library(ape)
 library(ggplot2)
@@ -53,7 +59,7 @@ nr <- read.table("ngsrelate_autosomes_Satt_GOMxATL_154", header = TRUE, sep = "\
 nr <- nr[nr$ida %in% g$id & nr$idb %in% g$id, ]
 stopifnot(nrow(nr) == choose(n, 2))
 pairmat <- function(v) { M <- matrix(NA_real_, n, n, dimnames = list(g$id, g$id))
-  M[cbind(nr$ida, nr$idb)] <- v; M[cbind(nr$idb, nr$ida)] <- v; diag(M) <- 0; M }
+M[cbind(nr$ida, nr$idb)] <- v; M[cbind(nr$idb, nr$ida)] <- v; diag(M) <- 0; M }
 dep <- setNames(g$mean_depth, g$id)
 KING <- pairmat(nr$KING); RAB <- pairmat(nr$rab)
 KING_ADJ <- pairmat(resid(lm(nr$KING ~ I(log(dep[nr$ida]) + log(dep[nr$idb])))))
@@ -74,7 +80,9 @@ mantel_sp <- function(M, idx, drop_sameday, nperm) {
   gen <- rank(M[idx, idx][m]); geo0 <- GEO[idx, idx]
   obs <- cor(gen, rank(geo0[m]))
   null <- replicate(nperm, { p <- sample(length(idx)); cor(gen, rank(geo0[p, p][m])) })
-  list(r = obs, p_pos = (sum(null >= obs) + 1) / (nperm + 1), p_neg = (sum(null <= obs) + 1) / (nperm + 1), pairs = sum(m))
+  q <- quantile(null, c(0.05, 0.95), names = FALSE)
+  list(r = obs, p_pos = (sum(null >= obs) + 1) / (nperm + 1), p_neg = (sum(null <= obs) + 1) / (nperm + 1), pairs = sum(m),
+       q_lo = q[1], q_hi = q[2])
 }
 ibd_r <- function(M, idx, drop_sameday) {          # observed Spearman r only (for the sex-difference permutation)
   m <- up[idx, idx] & !(drop_sameday & sameday[idx, idx])
@@ -93,14 +101,15 @@ for (scen in c("all animals", "without July 2009", "without same-day pairs")) {
       mt <- mantel_sp(M, idx, drop, NPERM)
       out[[cl]] <- mt
       res[[length(res) + 1]] <- data.frame(scenario = scen, measure = mn, pairs_class = cl, n_animals = length(idx),
-        n_pairs = mt$pairs, spearman_r = mt$r, IBD_strength = sg * mt$r,
-        p_IBD = if (sg > 0) mt$p_pos else mt$p_neg, sexdiff_FF_minus_MM = NA, p_sexdiff_F_greater = NA, p_sexdiff_two_sided = NA)
+                                           n_pairs = mt$pairs, spearman_r = mt$r, IBD_strength = sg * mt$r,
+                                           null_lo = min(sg * mt$q_lo, sg * mt$q_hi), null_hi = max(sg * mt$q_lo, sg * mt$q_hi),
+                                           p_IBD = if (sg > 0) mt$p_pos else mt$p_neg, sexdiff_FF_minus_MM = NA, p_sexdiff_F_greater = NA, p_sexdiff_two_sided = NA)
     }
     # sex difference: shuffle sex labels among kept animals
     kept <- which(keep); sx0 <- g$sex
     dobs <- sg * (out$FF$r - out$MM$r)
     null <- replicate(NPERM, { sx <- sx0; sx[kept] <- sample(sx0[kept])
-      sg * (ibd_r(M, which(keep & sx == "F"), drop) - ibd_r(M, which(keep & sx == "M"), drop)) })
+    sg * (ibd_r(M, which(keep & sx == "F"), drop) - ibd_r(M, which(keep & sx == "M"), drop)) })
     i <- length(res) - 2                           # the FF row
     res[[i]]$sexdiff_FF_minus_MM <- dobs
     res[[i]]$p_sexdiff_F_greater <- (sum(null >= dobs) + 1) / (NPERM + 1)
@@ -124,15 +133,32 @@ for (mn in names(measures)) for (cl in c("FF", "MM")) {
 }
 dc <- do.call(rbind, dc)
 write.csv(dc, "Step7_IBD_distance_classes.csv", row.names = FALSE)
-dc$measure <- factor(dc$measure, levels = names(measures))
-p <- ggplot(dc, aes(class, mean, colour = pairs_class, group = pairs_class)) +
-  geom_line() + geom_point(aes(size = n_pairs)) +
-  scale_colour_manual(values = c(FF = "#257de0", MM = "#f47230"), labels = c(FF = "female-female", MM = "male-male"), name = NULL) +
-  scale_size_area(max_size = 3.5, name = "pairs") +
-  facet_wrap(~ measure, scales = "free_y", nrow = 1, labeller = label_wrap_gen(20)) +
-  labs(x = "Distance between sampling positions (km)", y = "Mean genetic distance (mtDNA) or relatedness (nuclear)",
-       title = "Gulf of Mexico: genetic similarity by distance, females vs males (all animals, all pairs)") +
-  theme_bw(base_size = 9) + theme(panel.grid.minor = element_blank(), legend.position = "bottom",
-                                  axis.text.x = element_text(angle = 45, hjust = 1))
-ggsave("Step7_IBD_by_sex.pdf", p, width = 15, height = 4.5)
+
+# ---- figure (v2.1; run from here to redraw from the CSV alone): IBD strength by sex, with the central 90% of the permutation null (grey; its top = one-tailed 5% threshold); filled = p < 0.05
+library(ggplot2)
+measure_levels <- c("mtDNA TN93, complete", "mtDNA TN93, CR500", "KING (main)", "KING adjusted for depth", "rab (check)")
+pd <- read.csv("Step7_IBD_by_sex.csv", stringsAsFactors = FALSE)
+pd$measure  <- factor(pd$measure, levels = measure_levels)
+pd$scenario <- factor(pd$scenario, levels = c("all animals", "without July 2009", "without same-day pairs"))
+pd$cls <- factor(pd$pairs_class, levels = c("FF", "MM", "all"), labels = c("female\npairs", "male\npairs", "all\npairs"))
+pd$sig <- factor(ifelse(pd$p_IBD < 0.05, "p < 0.05", "n.s."), levels = c("p < 0.05", "n.s."))
+lab_sd <- pd[pd$pairs_class == "FF", ]
+lab_sd$txt <- sprintf("F - M: %.3f\np (F > M) = %.3f", lab_sd$sexdiff_FF_minus_MM, lab_sd$p_sexdiff_F_greater)
+ymax <- max(c(pd$IBD_strength, pd$null_hi)); ymin <- min(c(pd$IBD_strength, pd$null_lo))
+p <- ggplot(pd, aes(cls, IBD_strength, colour = pairs_class)) +
+  geom_hline(yintercept = 0, colour = "grey60") +
+  geom_linerange(aes(ymin = null_lo, ymax = null_hi), colour = "grey75", linewidth = 4) +
+  geom_point(aes(shape = sig), size = 2.6, stroke = 0.9) +
+  guides(colour = guide_legend(order = 1, override.aes = list(shape = 16)), shape = guide_legend(order = 2)) +
+  geom_text(data = lab_sd, aes(x = 2, y = ymax + 0.035, label = txt), inherit.aes = FALSE, size = 2.4, colour = "grey25") +
+  scale_colour_manual(values = c(FF = "#257de0", MM = "#f47230", all = "#6b6b6b"), breaks = c("FF", "MM", "all"),
+                      labels = c(FF = "female-female pairs", MM = "male-male pairs", all = "all pairs"), name = NULL) +
+  scale_shape_manual(values = c("p < 0.05" = 16, "n.s." = 1), name = NULL, drop = FALSE) +
+  scale_y_continuous(limits = c(ymin - 0.01, ymax + 0.06)) +
+  facet_grid(scenario ~ measure, labeller = labeller(measure = label_wrap_gen(22))) +
+  labs(x = NULL, y = "IBD strength (Spearman r, signed: > 0 = less similar with distance)",
+       title = "Gulf of Mexico: isolation by distance by sex (Spearman Mantel, 9,999 permutations)",
+       subtitle = "Grey bar: central 90% of the permutation null (above its top = one-tailed p < 0.05); filled point: p < 0.05; top: female - male difference, sex labels permuted") +
+  theme_bw(base_size = 9) + theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(), legend.position = "bottom")
+ggsave("Step7_IBD_by_sex.pdf", p, width = 12, height = 7.5)
 cat("\nSaved Step7_IBD_by_sex.csv, Step7_IBD_distance_classes.csv, Step7_IBD_by_sex.pdf\n")
