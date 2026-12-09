@@ -1,4 +1,6 @@
-# mtDNA_21_matrilines_sampling_events.R  (v3, 3 Dec 2026)
+# mtDNA_21_matrilines_sampling_events.R  (v4, 9 Dec 2026)
+# v4: depth = autosomal mean depth (mean_depth_auto; the old mean_depth was X depth, understating males);
+#   added "rab adjusted for depth" (residuals of rab ~ log depth a + log depth b), because per-animal rab rises with depth (rho 0.69).
 # v3: figure fixed. In v2 all measures in a row shared one y-axis, so measures in small units (KING, rab, haplotype
 #   sharing) showed no visible bars next to mtDNA differences (tens of sites). Now each result is plotted as a
 #   standardised effect, (observed - random mean) / SD of the permutation null, signed so that positive = more
@@ -72,10 +74,13 @@ pairmat <- function(v) {
 }
 KING <- pairmat(nr$KING); RAB <- pairmat(nr$rab)
 # KING adjusted for depth: residuals of KING ~ log(depth a) + log(depth b) (symmetric: sum of the two logs)
-dep <- setNames(g$mean_depth, g$id)
+dep <- setNames(g$mean_depth_auto, g$id); stopifnot(!anyNA(dep))
 fit <- lm(nr$KING ~ I(log(dep[nr$ida]) + log(dep[nr$idb])))
 cat(sprintf("KING vs pair depth: slope %.4f per log-unit, R2 = %.3f\n", coef(fit)[2], summary(fit)$r.squared))
 KING_adj <- pairmat(resid(fit))
+fit_r <- lm(nr$rab ~ I(log(dep[nr$ida]) + log(dep[nr$idb])))
+cat(sprintf("rab vs pair depth: slope %.4f per log-unit, R2 = %.3f\n", coef(fit_r)[2], summary(fit_r)$r.squared))
+RAB_adj <- pairmat(resid(fit_r))
 
 # ---- 1. events table ----
 ev <- split(g, g$collection_date)
@@ -127,7 +132,9 @@ measures <- list(
   "mtDNA identical haplotype"    = list(M = SHARE, lower = FALSE),
   "KING (nuclear, main)"         = list(M = KING, lower = FALSE),
   "KING adjusted for depth"      = list(M = KING_adj, lower = FALSE),
-  "rab (nuclear, check)"         = list(M = RAB, lower = FALSE))
+  "rab (nuclear, check)"         = list(M = RAB, lower = FALSE),
+  "rab adjusted for depth"       = list(M = RAB_adj, lower = FALSE))
+
 cats <- list(all = matrix(TRUE, nrow(g), nrow(g)), FF = sexpair == "FF", FM = sexpair == "FM", MM = sexpair == "MM")
 res <- list()
 for (subset in c("all dates", "without July 2009")) {
@@ -161,5 +168,5 @@ p <- ggplot(res, aes(sex_pair, z, fill = sig)) +
        subtitle = "Dashed line: about one-tailed p = 0.05 if the null were normal; bar colour uses the permutation p-value") +
   theme_bw(base_size = 9) + theme(panel.grid.minor = element_blank(), legend.position = "bottom",
                                   strip.text = element_text(size = 7.5))
-ggsave("sampling_events_tests.pdf", p, width = 15, height = 5.5)
+ggsave("sampling_events_tests.pdf", p, width = 17, height = 5.5)
 cat("\nSaved events_table.csv, permutation_tests.csv, sampling_events_tests.pdf\n")
