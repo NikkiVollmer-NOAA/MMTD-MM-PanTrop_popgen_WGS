@@ -1,4 +1,6 @@
-# mtDNA_23_sexbias_IBD.R  (v2.1, 3 Dec 2026)
+# mtDNA_23_sexbias_IBD.R  (v2.2, 9 Dec 2026)
+# v2.2: depth = autosomal mean depth (mean_depth_auto; the old mean_depth was X depth, understating males);
+#   added "rab adjusted for depth" (residuals of rab ~ log depth a + log depth b), because per-animal rab rises with depth (rho 0.69).
 # v2.1 (NV): colour legend added (female / male / all pairs). The figure block reads Step7_IBD_by_sex.csv, so it can be
 #   run on its own (from the line starting '# ---- figure (v2.1' to the end) without repeating the permutations.
 # v2 (figure only; statistics, seed and order unchanged, so all numbers reproduce v1): the figure now shows the tested
@@ -60,15 +62,22 @@ nr <- nr[nr$ida %in% g$id & nr$idb %in% g$id, ]
 stopifnot(nrow(nr) == choose(n, 2))
 pairmat <- function(v) { M <- matrix(NA_real_, n, n, dimnames = list(g$id, g$id))
 M[cbind(nr$ida, nr$idb)] <- v; M[cbind(nr$idb, nr$ida)] <- v; diag(M) <- 0; M }
-dep <- setNames(g$mean_depth, g$id)
+dep <- setNames(g$mean_depth_auto, g$id); stopifnot(!anyNA(dep))
 KING <- pairmat(nr$KING); RAB <- pairmat(nr$rab)
 KING_ADJ <- pairmat(resid(lm(nr$KING ~ I(log(dep[nr$ida]) + log(dep[nr$idb])))))
+
+fit_k <- lm(nr$KING ~ I(log(dep[nr$ida]) + log(dep[nr$idb])))
+fit_r <- lm(nr$rab  ~ I(log(dep[nr$ida]) + log(dep[nr$idb])))
+cat(sprintf("Pair depth effect (GoM pairs): KING slope %.4f, R2 %.3f | rab slope %.4f, R2 %.3f\n",
+            coef(fit_k)[2], summary(fit_k)$r.squared, coef(fit_r)[2], summary(fit_r)$r.squared))
+RAB_ADJ <- pairmat(resid(fit_r))
 
 measures <- list("mtDNA TN93, complete" = list(M = MT_C, sign = 1),
                  "mtDNA TN93, CR500"    = list(M = MT_CR, sign = 1),
                  "KING (main)"          = list(M = KING, sign = -1),
                  "KING adjusted for depth" = list(M = KING_ADJ, sign = -1),
-                 "rab (check)"          = list(M = RAB, sign = -1))
+                 "rab (check)"          = list(M = RAB, sign = -1),
+                 "rab adjusted for depth" = list(M = RAB_ADJ, sign = -1))
 
 july09  <- substr(g$collection_date, 1, 7) == "2009-07"
 sameday <- outer(g$collection_date, g$collection_date, "==")
@@ -134,9 +143,10 @@ for (mn in names(measures)) for (cl in c("FF", "MM")) {
 dc <- do.call(rbind, dc)
 write.csv(dc, "Step7_IBD_distance_classes.csv", row.names = FALSE)
 
+
 # ---- figure (v2.1; run from here to redraw from the CSV alone): IBD strength by sex, with the central 90% of the permutation null (grey; its top = one-tailed 5% threshold); filled = p < 0.05
 library(ggplot2)
-measure_levels <- c("mtDNA TN93, complete", "mtDNA TN93, CR500", "KING (main)", "KING adjusted for depth", "rab (check)")
+measure_levels <- c("mtDNA TN93, complete", "mtDNA TN93, CR500", "KING (main)", "KING adjusted for depth", "rab (check)", "rab adjusted for depth")
 pd <- read.csv("Step7_IBD_by_sex.csv", stringsAsFactors = FALSE)
 pd$measure  <- factor(pd$measure, levels = measure_levels)
 pd$scenario <- factor(pd$scenario, levels = c("all animals", "without July 2009", "without same-day pairs"))
@@ -160,5 +170,5 @@ p <- ggplot(pd, aes(cls, IBD_strength, colour = pairs_class)) +
        title = "Gulf of Mexico: isolation by distance by sex (Spearman Mantel, 9,999 permutations)",
        subtitle = "Grey bar: central 90% of the permutation null (above its top = one-tailed p < 0.05); filled point: p < 0.05; top: female - male difference, sex labels permuted") +
   theme_bw(base_size = 9) + theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(), legend.position = "bottom")
-ggsave("Step7_IBD_by_sex.pdf", p, width = 12, height = 7.5)
+ggsave("Step7_IBD_by_sex.pdf", p, width = 14, height = 7.5)
 cat("\nSaved Step7_IBD_by_sex.csv, Step7_IBD_distance_classes.csv, Step7_IBD_by_sex.pdf\n")
