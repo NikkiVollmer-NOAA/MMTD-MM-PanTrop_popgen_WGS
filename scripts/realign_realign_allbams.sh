@@ -9,6 +9,9 @@
 #SBATCH --output=%x.%A.%a.out
 #SBATCH --error=%x.%A.%a.err
 
+## SUPERSEDED (recorded 14 Dec 2026): this all-BAMs-at-once version was the first attempt; it timed out
+## and did not produce the realigned BAMs. They were made with realign_realign_bambatches.sh (see its header).
+
 cd /scratch2/nvollmer/analysis/Clipped
 
 #adapted code from here https://github.com/therkildsen-lab/data-processing/blob/61eca5aea336f6594b44427ace58a419e0290696/scripts/realign_indels.sh#L34-L58
@@ -31,10 +34,11 @@ REFERENCE=/scratch2/nvollmer/refseq/Stenella_attenuata_HiC.fasta #need to make s
 cd /scratch2/nvollmer/analysis/realign
 
 ## Run the indel realigner tool
+# the concat.intervals file must already exist; if BASEDIR is changed above, check that this path still reaches it
 java -Xmx96g -jar $GATK \
    -T IndelRealigner \
    -R $REFERENCE \
    -I $BAMLIST \
-   -targetIntervals $BASEDIR'/intervals/concat.intervals' \ #this concat.invtervals file should have been previously created so make sure if the basedir is changed above that this line still takes you to the concat.intervals file
+   -targetIntervals $BASEDIR'/intervals/concat.intervals' \
    --consensusDeterminationModel USE_READS  \
    --nWayOut _realigned.bam
