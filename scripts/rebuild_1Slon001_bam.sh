@@ -1,0 +1,106 @@
+#!/bin/bash
+#SBATCH -D /scratch2/nvollmer/log
+#SBATCH --mail-type=END
+#SBATCH --mail-user=nicole.vollmer@noaa.gov
+#SBATCH --partition=standard
+#SBATCH --cpus-per-task=16
+#SBATCH --mem=80G
+#SBATCH --time=4-00:00:00
+#SBATCH --job-name=rebuild_1Slon001
+#SBATCH --output=%x.%j.out
+#SBATCH --error=%x.%j.err
+
+# rebuild_1Slon001_bam.sh  (14 Dec 2026)
+# Rebuild the BAM of 1Slon001 (S. longirostris, mother of 1Slon001f) from its own reads only.
+# Why: Bam_merge.sh selected lane BAMs with find -name "${sample}*.bam" (prefix match), so the existing
+#   1Slon001_clipped_realigned.bam also contains all lanes of 1Slon001f (read groups SM:1Slon001 and SM:1Slon001f;
+#   code review 14 Dec 2026). Every other BAM was checked and is clean.
+# Same steps and settings as the original pipeline; only the input selection is exact:
+#   1. bwa-mem2 2.2.1 mem, one run per lane, read group as in Align.sh (ID = LB = SM = 1Slon001), samtools 1.19 sort
+#      inputs: the 5 paired trimmed lanes the original BAM used (NOA015 L001-L003, NOA015 rerun L001-L002).
+#      The original trimmed files are gone; these copies were made 10/14 Sep 2026 with identical Trimmomatic settings
+#      (ILLUMINACLIP:NexteraPE_NT.fa:2:30:10:8:TRUE SLIDINGWINDOW:5:15 MINLEN:40; checked in the Nextflow .command.sh files).
+#   2. samtools merge of exactly these 5 lane BAMs, then sort (as Bam_merge.sh)
+#   3. sambamba 1.0.1 markdup (as sambamba.sh; the original BAMs carry no Picard @PG line)
+#   4. bamUtil 1.0.5 clipOverlap --stats --poolSize 10000000 (as bamutil.sh)
+#   5. GATK 3.8 IndelRealigner, targets concat.intervals, USE_READS (as the original run, confirmed from the BAM header).
+#      Difference: the original realigned 30 BAMs together per batch; this realigns one BAM alone. IndelRealigner then
+#      builds consensuses from this animal's reads only, which can change a few alignments around indels.
+# Output: OUT/1Slon001_clipped_realigned.bam (+ .bai). The existing BAM is not touched.
+# Checks at the end: only SM:1Slon001 in the read groups; merge record lists only 1Slon001 lanes; read count compared
+#   with the 1Slon001 read groups of the existing (mixed) BAM.
+
+set -uo pipefail
+module load aligners/bwa-mem2/2.2.1
+module load bio/samtools/1.19
+module load bio/bamutil/1.0.5
+
+ID=1Slon001
+REFGZ=/scratch2/nvollmer/refseq/Stenella_attenuata_HiC.fasta.gz      # bwa-mem2 index (as Align.sh)
+REF=/scratch2/nvollmer/refseq/Stenella_attenuata_HiC.fasta           # uncompressed + .fai + .dict (GATK)
+INTERVALS=/scratch2/nvollmer/analysis/Clipped/intervals/concat.intervals
+GATK=~/bin/GenomeAnalysisTK.jar
+SAMBAMBA=~/bin/sambamba-1.0.1-linux-amd64-static
+TRIM=/scratch2/nvollmer/scripts/trimmed_trimmomatic
+OLD=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/${ID}_clipped_realigned.bam
+OUT=/scratch2/nvollmer/analysis/rebuild_${ID}
+T=$SLURM_CPUS_PER_TASK
+mkdir -p $OUT/lanes $OUT/tmp
+cd $OUT
+fail() { echo "FAILED: $1 ($(date))"; exit 1; }
+
+# run tag : trimmed-file folder : lane
+LANES="NOA015:NOA015:L001 NOA015:NOA015:L002 NOA015:NOA015:L003 NOA015rerun:NOA015rerun:L001 NOA015rerun:NOA015rerun:L002"
+for x in $LANES; do
+  IFS=: read run dir lane <<< "$x"
+  for r in R1 R2; do f=$TRIM/$dir/${ID}_S59_${lane}_paired.$r.fq.gz; [ -s "$f" ] || fail "missing $f"; done
+done
+for f in $REFGZ.0123 $REFGZ.bwt.2bit.64 $REFGZ.pac $REFGZ.amb $REFGZ.ann $REF $REF.fai $INTERVALS $GATK $SAMBAMBA $OLD; do [ -e "$f" ] || fail "missing $f"; done   # bwa-mem2 needs only the index files (Jan 2025), not the .fasta.gz itself
+echo "inputs OK, start $(date)"
+
+# ---- 1. align each lane ----
+RG="@RG\tID:${ID}\tPL:Illumina\tPU:x\tLB:${ID}\tSM:${ID}"
+LANE_BAMS=""
+for x in $LANES; do
+  IFS=: read run dir lane <<< "$x"
+  o=lanes/${ID}_${run}_${lane}.bam
+  if [ ! -s $o ]; then
+    echo "[$(date)] bwa-mem2 $run $lane"
+    bwa-mem2 mem -t $T -R "$RG" $REFGZ $TRIM/$dir/${ID}_S59_${lane}_paired.R1.fq.gz $TRIM/$dir/${ID}_S59_${lane}_paired.R2.fq.gz | \
+      samtools view -S -h -u - | samtools sort -@ 4 -T tmp/${run}_${lane} -O BAM -o $o - || fail "align $run $lane"
+  fi
+  LANE_BAMS="$LANE_BAMS $o"
+done
+
+# ---- 2. merge exactly these lanes ----
+echo "[$(date)] merge:$LANE_BAMS"
+samtools merge -@ 4 - $LANE_BAMS | samtools sort -@ 4 -T tmp/${ID}.merge -O bam -o ${ID}.combined.bam || fail "merge"
+
+# ---- 3. mark duplicates ----
+echo "[$(date)] sambamba markdup"
+$SAMBAMBA markdup --nthreads=$T --tmpdir=$OUT/tmp ${ID}.combined.bam ${ID}_mkdup.bam || fail "markdup"
+
+# ---- 4. clip overlapping read pairs ----
+echo "[$(date)] clipOverlap"
+bam clipOverlap --in ${ID}_mkdup.bam --out ${ID}_clipped.bam --stats --poolSize 10000000 || fail "clipOverlap"
+samtools index ${ID}_clipped.bam || fail "index clipped"
+
+# ---- 5. indel realignment ----
+echo "[$(date)] IndelRealigner"
+java -Xmx60g -Djava.io.tmpdir=$OUT/tmp -jar $GATK -T IndelRealigner -R $REF -I ${ID}_clipped.bam \
+  -targetIntervals $INTERVALS --consensusDeterminationModel USE_READS -o ${ID}_clipped_realigned.bam || fail "IndelRealigner"
+[ -s ${ID}_clipped_realigned.bai ] && mv ${ID}_clipped_realigned.bai ${ID}_clipped_realigned.bam.bai
+samtools index ${ID}_clipped_realigned.bam 2>/dev/null
+
+# ---- checks ----
+echo ""
+echo "=== CHECKS ($(date))"
+echo "read-group samples (expected only $ID): $(samtools view -H ${ID}_clipped_realigned.bam | grep '^@RG' | grep -o 'SM:[^[:space:]]*' | sort -u | tr '\n' ' ')"
+echo "merge inputs (expected 5 lanes of $ID only): $(samtools view -H ${ID}_clipped_realigned.bam | grep '^@PG' | grep -m1 'merge' | grep -o '[^ /]*\.bam' | tr '\n' ' ')"
+NEW=$(samtools view -c -F 0x900 ${ID}_clipped_realigned.bam)
+# read groups of the old (mixed) BAM that belong to 1Slon001, not 1Slon001f
+samtools view -H $OLD | grep '^@RG' | grep -P "\tSM:${ID}(\t|$)" | grep -o 'ID:[^[:space:]]*' | cut -c4- > tmp/old_rg_${ID}.txt
+OLDN=$(samtools view -c -F 0x900 -R tmp/old_rg_${ID}.txt $OLD)
+echo "primary reads: rebuilt $NEW; old BAM, $ID read groups ($(wc -l < tmp/old_rg_${ID}.txt) RG IDs) $OLDN; difference $((NEW - OLDN))"
+echo "duplicate-flagged reads, rebuilt: $(samtools view -c -f 0x400 -F 0x900 ${ID}_clipped_realigned.bam)"
+echo "Done $(date). Intermediate files kept in $OUT (lanes/, combined, mkdup, clipped); delete after checking."
