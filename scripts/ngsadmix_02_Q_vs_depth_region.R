@@ -1,4 +1,9 @@
-# ngsadmix_02_Q_vs_depth_region.R  (v1, 9 Dec 2026)
+# ngsadmix_02_Q_vs_depth_region.R  (v2, 14 Dec 2026; v1 9 Dec 2026)
+# v2 change (code review 14 Dec): the region permutation p in the combined model is now a Freedman-Lane test
+#   (residuals of the model without region permuted, model refitted, region t statistic compared; 9,999
+#   permutations), as in ngsadmix_06 for 4g. v1 shuffled region labels with the other variables fixed, which is
+#   not valid when region is correlated with them (no ATL animal is from July 2009). Nothing else changed: same
+#   data, runs, model, seed, single-factor tests and figure; estimates, CIs and ordinary p-values are identical.
 # Do the NGSadmix clusters of the 150 unrelated S. attenuata (autosomes) follow geography (GoM vs ATL)
 # or sample properties (sequencing depth, July 2009 libraries, sex)?
 # Design decided by NV (9 Dec 2026): best runs at K = 2 (rep 7) and K = 3 (rep 8), chosen from the CLUMPAK
@@ -7,8 +12,8 @@
 #     - Spearman rho of ancestry proportion vs log autosomal depth
 #     - Wilcoxon tests: July 2009 vs other animals; ATL vs GoM; female vs male
 #     - combined model: ancestry ~ log(depth) + July 2009 + sex + region; region effect (ATL - GoM) with
-#       95% CI, ordinary p and a permutation p (region labels shuffled among animals, 9,999 permutations,
-#       other variables unchanged). Depth and July 2009 overlap, so their own coefficients are not interpreted.
+#       95% CI, ordinary p and a Freedman-Lane permutation p (9,999 permutations; see v2 note above).
+#       Depth and July 2009 overlap, so their own coefficients are not interpreted.
 #   At K = 2 the two clusters are complements (Q2 = 1 - Q1), so their results mirror each other.
 # Inputs in ad_dir: Satt_GOMxATL_unrel_150_K2_rep7.qopt, Satt_GOMxATL_unrel_150_K3_rep8.qopt,
 #   bams_Satt_GOMxATL_unrel_150.txt (sets the row order of the .qopt files);
@@ -19,7 +24,7 @@ library(ggplot2)
 set.seed(20261209)
 NPERM <- 9999
 
-ad_dir    <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/ngsadmix"
+ad_dir    <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/ngsadmix/Satt_GOMxATL_unrel_150"
 samp_file <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/mtDNA/Analyses/SexBias/Satt_GOMxATL_154_samples.csv"
 runs <- c("2" = "Satt_GOMxATL_unrel_150_K2_rep7.qopt", "3" = "Satt_GOMxATL_unrel_150_K3_rep8.qopt")
 
@@ -42,9 +47,19 @@ cat(sprintf("Animals: %d (GoM %d, ATL %d; F %d, M %d; July 2009 %d); autosomal d
 cat(sprintf("Depth by region (median): GoM %.1fx, ATL %.1fx\n",
             median(d$depth[d$region == "GoM"]), median(d$depth[d$region == "ATL"])))
 
-# combined-model design matrix; only the region column is permuted
+# combined-model design matrix and Freedman-Lane test of the region term (as fl_test in ngsadmix_06):
+# permute residuals of the model without region, refit the full model, compare region t values
 X0 <- model.matrix(~ log(depth) + jul09 + sex + region, data = d)
 rc <- which(colnames(X0) == "regionATL")
+XtXi_rc <- solve(crossprod(X0))[rc, rc]
+t_region <- function(y) { f <- lm.fit(X0, y); s2 <- sum(f$residuals^2) / (nrow(X0) - ncol(X0))
+f$coefficients[rc] / sqrt(s2 * XtXi_rc) }
+fl_p <- function(q) {
+  fit0 <- lm(q ~ log(depth) + jul09 + sex, data = d)
+  t_obs <- t_region(q)
+  null <- replicate(NPERM, t_region(fitted(fit0) + sample(resid(fit0))))
+  (sum(abs(null) >= abs(t_obs)) + 1) / (NPERM + 1)
+}
 
 wil <- function(q, g) {                   # Wilcoxon p and difference in medians (second level - first)
   lv <- levels(factor(g))
@@ -65,7 +80,6 @@ for (K in names(runs)) {
     fit <- lm(q ~ log(depth) + jul09 + sex + region, data = d)
     ci  <- confint(fit)["regionATL", ]
     obs <- coef(fit)["regionATL"]
-    null <- replicate(NPERM, { X <- X0; X[, rc] <- sample(X0[, rc]); lm.fit(X, q)$coefficients[rc] })
     res[[length(res) + 1]] <- data.frame(
       K = as.integer(K), cluster = j, mean_Q = mean(q), sd_Q = sd(q),
       rho_depth = unname(sp$estimate), p_depth = sp$p.value,
@@ -74,7 +88,7 @@ for (K in names(runs)) {
       M_minus_F = wsx[["diff"]], p_sex = wsx[["p"]],
       model_region_ATL = unname(obs), model_CI_lo = ci[1], model_CI_hi = ci[2],
       model_p = summary(fit)$coefficients["regionATL", 4],
-      model_p_perm = (sum(abs(null) >= abs(obs)) + 1) / (NPERM + 1),
+      model_p_FL = fl_p(q),
       model_R2 = summary(fit)$r.squared, row.names = NULL)
     plotdat[[length(plotdat) + 1]] <- data.frame(d, K = paste0("K = ", K), cluster = paste("cluster", j), Q = q)
   }
@@ -88,8 +102,8 @@ for (i in seq_len(nrow(res))) with(res[i, ], cat(sprintf(
   K, cluster, mean_Q, rho_depth, p_depth, jul09_minus_other, p_jul09, ATL_minus_GoM, p_region, M_minus_F, p_sex)))
 cat("\nCombined model, region effect (ATL - GoM, adjusted for log depth, July 2009 and sex):\n")
 for (i in seq_len(nrow(res))) with(res[i, ], cat(sprintf(
-  "K%d cl%d  %+.4f (95%% CI %+.4f to %+.4f) | p %.3g | permutation p %.4f | model R2 %.3f\n",
-  K, cluster, model_region_ATL, model_CI_lo, model_CI_hi, model_p, model_p_perm, model_R2)))
+  "K%d cl%d  %+.4f (95%% CI %+.4f to %+.4f) | p %.3g | Freedman-Lane p %.4f | model R2 %.3f\n",
+  K, cluster, model_region_ATL, model_CI_lo, model_CI_hi, model_p, model_p_FL, model_R2)))
 
 # ---- figure: ancestry vs depth, by region; July 2009 = triangles; 7Satt016 labelled ----
 pd <- do.call(rbind, plotdat)
