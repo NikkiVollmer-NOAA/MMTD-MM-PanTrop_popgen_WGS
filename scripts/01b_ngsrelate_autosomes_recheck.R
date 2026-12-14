@@ -1,22 +1,28 @@
 # Step 1 recheck on the corrected ngsRelate output (autosomes only, correctly formatted beagle,
 # S. attenuata-only allele frequencies; Satt_WGS_autosomal_reruns.qmd section 2).
 # Repeats the Step 1.2-1.4 checks of 03_Stenella_mtDNA_analyses.qmd and compares with the old (malformed, X-included) run.
-# Run from the folder holding data/ (as for the Step 1 chunks).
+# v2 (14 Dec 2026, code review): depth is now the AUTOSOMAL mean depth (mean_depth_auto in
+#   Satt_GOMxATL_154_samples.csv, as ngsadmix_02/06); v1 used Mean_Depth from summary_stats_output.csv, which is
+#   scaffold-21 (X) depth. Affects only the KING model R2 comparison and the per-animal KING vs depth correlation.
+#   Paths are now full G: paths (v1 read a data/ folder). Old run: WGS Analysis/ngsrelate/ngsrelate_final_with_names.txt
+#   (the 4 copies on the Drive differ only outside the 154; all give 11,781 pairs and medians 0.0360/0.0256/0.0160).
+#   Everything else unchanged.
 
 suppressPackageStartupMessages({library(dplyr); library(tidyr); library(readxl)})
 
-new154 <- read.delim("data/ngsrelate_autosomes_Satt_GOMxATL_154", check.names = FALSE)
-new158 <- read.delim("data/ngsrelate_autosomes_Satt_GOMxATL_ETP_158", check.names = FALSE)
-old    <- read.delim("data/ngsrelate_final_with_names.txt")
-cov    <- read.csv("data/summary_stats_output.csv")
-meta   <- read_excel("data/METADATA_GreenCanyon_WGS.xlsx")
+root   <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis"
+new154 <- read.delim(file.path(root, "mtDNA/Analyses/ngsrelate/ngsrelate_autosomes_Satt_GOMxATL_154"), check.names = FALSE)
+new158 <- read.delim(file.path(root, "mtDNA/Analyses/ngsrelate/ngsrelate_autosomes_Satt_GOMxATL_ETP_158"), check.names = FALSE)
+old    <- read.delim(file.path(root, "ngsrelate/ngsrelate_final_with_names.txt"))
+samp   <- read.csv(file.path(root, "mtDNA/Analyses/SexBias/Satt_GOMxATL_154_samples.csv"), stringsAsFactors = FALSE)
+meta   <- read_excel(file.path(root, "METADATA_GreenCanyon_WGS.xlsx"))
 
 id_fix <- c("8Satt043" = "8Satt043b", "8Satt045" = "8Satt045b", "AJ#9" = "AJ-9",
             "1Slon001F" = "1Slon001f", "9664GOM" = "9664GOMb", "9686GOM" = "9686GOMb")
 meta <- meta %>% mutate(id = trimws(as.character(`Lab ID #`)), id = ifelse(id %in% names(id_fix), id_fix[id], id),
                         date = as.Date(`Collection Date`), jul2009 = format(date, "%Y-%m") == "2009-07",
                         sex = Predicted_Sex, region = trimws(`General Location`))
-depth <- setNames(cov$Mean_Depth, cov$Sample); sex <- setNames(meta$sex, meta$id)
+depth <- setNames(samp$mean_depth_auto, samp$id); sex <- setNames(meta$sex, meta$id)   # autosomal depth (v2)
 jul   <- setNames(meta$jul2009, meta$id);      region <- setNames(meta$region, meta$id)
 
 # KING classes; the same cut-offs reproduce the old file's labels exactly (checked below)
@@ -28,7 +34,9 @@ prep <- function(d) d %>% rename(LabID_A = ida, LabID_B = idb) %>% mutate(relati
 new154 <- prep(new154); new158 <- prep(new158)
 
 ids154 <- union(new154$LabID_A, new154$LabID_B); ids158 <- union(new158$LabID_A, new158$LabID_B)
-final  <- trimws(readLines("data/Satt_GOMxATL_154_IDs.txt")); final <- final[final != ""]
+final  <- trimws(readLines(file.path(root, "mtDNA/Analyses/strataG/Satt_GOMxATL_154_IDs.txt"))); final <- final[final != ""]
+stopifnot(all(final %in% names(depth)), !anyNA(depth[final]), !anyNA(sex[final]), !anyNA(jul[final]))
+cat(sprintf("autosomal depth, 154 animals: %.1f-%.1fx (median %.1f)\n", min(depth[final]), max(depth[final]), median(depth[final])))
 etp    <- c("1Satt003", "1Satt004", "1Satt005", "1Satt006")
 cat("== inputs\n")
 print(c(pairs154 = nrow(new154), expected = choose(154, 2), pairs158 = nrow(new158), expected = choose(158, 2)))
@@ -58,7 +66,8 @@ print(full_join(ro %>% group_by(sexpair) %>% summarise(old_median = round(median
                 by = "sexpair"))
 m0 <- lm(KING ~ log(minDP) + log(maxDP) + jul_pair, data = r)
 m1 <- lm(KING ~ sexpair + jul_pair + log(minDP) + log(maxDP), data = r)
-print(c(R2_without_sex = round(summary(m0)$r.squared, 3), R2_with_sex = round(summary(m1)$r.squared, 3), old_with_sex = 0.58))
+print(c(R2_without_sex = round(summary(m0)$r.squared, 3), R2_with_sex = round(summary(m1)$r.squared, 3), old_with_sex = 0.58,
+        v1_X_depth_without = 0.166, v1_X_depth_with = 0.177))
 
 cat("\n== per-animal mean KING by sex\n")
 per <- r %>% select(a = LabID_A, b = LabID_B, KING, relationship) %>% { bind_rows(., rename(., a = b, b = a)) } %>%
