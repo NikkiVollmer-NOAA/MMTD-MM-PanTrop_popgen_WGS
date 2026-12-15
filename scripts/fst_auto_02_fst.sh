@@ -10,7 +10,14 @@
 #SBATCH --output=%x.%A.%a.out
 #SBATCH --error=%x.%A.%a.err
 #SBATCH --array=61-80
-# fst_auto_02_fst.sh  (v1, 14 Dec 2026)
+# fst_auto_02_fst.sh  (v2, 15 Dec 2026; v1 14 Dec)
+# v2 (no change to the analysis):
+#   (a) a scaffold's .mlines is used only if a fst_auto_2dsfs.*.out log has "Finished <pair> <scaffold>: K chunk line(s)"
+#       and the file still has K lines (the most recent such log line counts). realSFS writes each chunk line as soon as
+#       the chunk is done, so a still-running 01 task leaves a partial file with valid field counts; v1 would have summed it.
+#   (b) skip-if-done: a task exits without rerunning if a fst_auto_fst.*.out log has "Finished <pair> <scaffold>:", its
+#       output files exist, and its block file is newer than all 20 .mlines (so a rerun of 01 forces a rerun of 02).
+#       To rerun on purpose: sbatch --export=ALL,FORCE=1 ...
 # Autosomal F_ST rerun (record log section 5), stage 3: genome-wide 2D-SFS and Hudson F_ST, one scaffold per task.
 #   1. sum ALL chunk lines of all 20 scaffolds of the pair (from fst_auto_01_2dsfs.sh) into one genome-wide 2D-SFS
 #      (as the original realSFS_array_w.sh summed its 20-Mb-site chunks); every task computes the same sum; the
@@ -36,15 +43,33 @@ G1S=(GoM142 GoM142 GoM142 ATL8); G2S=(ATL8 ATL6 ETP4 ETP4)
 G1=${G1S[$P]}; G2=${G2S[$P]}; PAIR=${G1}_${G2}; SCAF=HiC_scaffold_${N}
 S1=$SAF/$G1/${G1}_${SCAF}.saf.idx; S2=$SAF/$G2/${G2}_${SCAF}.saf.idx
 D=$OUT/$PAIR; SD=$D/sfs_by_scaffold; FD=$D/fst_by_scaffold; mkdir -p $FD
+LOG=/scratch2/nvollmer/log   # where the fst_auto_2dsfs.*.out and fst_auto_fst.*.out logs are (#SBATCH -D)
 n1=$(grep -c . $SAF/bams_fst_${G1}.txt); n2=$(grep -c . $SAF/bams_fst_${G2}.txt)
 NF_EXP=$(( (2*n1 + 1) * (2*n2 + 1) ))
 echo "Task $T: $PAIR $SCAF, start $(date)"
+
+# ---- v2 (b): skip if this scaffold is already complete and newer than every .mlines (set FORCE=1 to rerun) ----
+BLK=$FD/${PAIR}_${SCAF}_blocks5Mb.tsv
+if [ "${FORCE:-0}" != 1 ] && [ -s "$BLK" ] && [ -s $FD/${PAIR}_${SCAF}_global.txt ] && [ -s $FD/${PAIR}_${SCAF}.fst.idx ] && \
+   grep -q "^Finished ${PAIR} ${SCAF}: " $LOG/fst_auto_fst.*.out 2>/dev/null; then
+  NEWER=1
+  for s in $(seq 1 20); do [ "$BLK" -nt $SD/${PAIR}_HiC_scaffold_${s}.mlines ] || NEWER=0; done
+  if [ $NEWER -eq 1 ]; then
+    echo "SKIPPED $PAIR $SCAF: already complete (set FORCE=1 to rerun): $(date)"
+    exit 0
+  fi
+fi
 
 # ---- 1. genome-wide 2D-SFS (sum of all chunk lines of all 20 scaffolds) ----
 for s in $(seq 1 20); do
   f=$SD/${PAIR}_HiC_scaffold_${s}.mlines
   [ -s "$f" ] || { echo "ERROR: $f missing - run fst_auto_01_2dsfs.sh for all 20 scaffolds first"; exit 1; }
   [ "$(awk -v n=$NF_EXP 'NF != n' $f | wc -l)" -eq 0 ] || { echo "ERROR: wrong field count in $f"; exit 1; }
+  # v2 (a): 01 must have reported this scaffold finished, with the same number of chunk lines as the file has now
+  LAST=$(grep -h "^Finished ${PAIR} HiC_scaffold_${s}: " $(ls -t $LOG/fst_auto_2dsfs.*.out 2>/dev/null) /dev/null | head -n 1)
+  NL_LOG=$(echo "$LAST" | sed -n 's/^Finished .*: \([0-9]*\) chunk line.*/\1/p')
+  [ -n "$NL_LOG" ] || { echo "ERROR: no 'Finished ${PAIR} HiC_scaffold_${s}:' line in $LOG/fst_auto_2dsfs.*.out - 01 not finished"; exit 1; }
+  [ "$NL_LOG" -eq "$(grep -c . $f)" ] || { echo "ERROR: $f has $(grep -c . $f) lines, 01 reported $NL_LOG - 01 running again?"; exit 1; }
 done
 SFS=$FD/${PAIR}.2dsfs.task$T
 cat $(for s in $(seq 1 20); do echo $SD/${PAIR}_HiC_scaffold_${s}.mlines; done) | \

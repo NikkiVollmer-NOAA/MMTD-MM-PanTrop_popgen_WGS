@@ -10,7 +10,11 @@
 #SBATCH --output=%x.%A.%a.out
 #SBATCH --error=%x.%A.%a.err
 #SBATCH --array=61-80
-# fst_auto_01_2dsfs.sh  (v1, 14 Dec 2026)
+# fst_auto_01_2dsfs.sh  (v2, 15 Dec 2026; v1 14 Dec)
+# v2: skip-if-done guard. A task whose scaffold is already complete (.mlines present with the right field counts AND
+#   a matching "Finished" line with the same chunk count in a fst_auto_2dsfs.*.out log) exits without rerunning, so an
+#   accidental resubmission cannot overwrite finished output. To rerun on purpose: sbatch --export=ALL,FORCE=1 ...
+#   No change to the analysis.
 # Autosomal F_ST rerun (record log section 5), stage 2: 2D-SFS per pair, ONE SCAFFOLD PER TASK (option B, NV 14 Dec):
 # the 2D-SFS is estimated per scaffold in 20-Mb-site chunks and all chunks of all 20 scaffolds are summed in stage 3
 # (fst_auto_02_fst.sh). Settings as the original realSFS_array_w.sh (decided NV 11 Dec): -maxIter 100 -tole 1e-6,
@@ -38,12 +42,24 @@ G1S=(GoM142 GoM142 GoM142 ATL8); G2S=(ATL8 ATL6 ETP4 ETP4)
 G1=${G1S[$P]}; G2=${G2S[$P]}; PAIR=${G1}_${G2}; SCAF=HiC_scaffold_${N}
 S1=$SAF/$G1/${G1}_${SCAF}.saf.idx; S2=$SAF/$G2/${G2}_${SCAF}.saf.idx
 D=$OUT/$PAIR/sfs_by_scaffold; mkdir -p $D
+LOG=/scratch2/nvollmer/log   # where the fst_auto_2dsfs.*.out logs are (#SBATCH -D)
 
 for f in $S1 $S2; do [ -s "$f" ] || { echo "ERROR: missing $f"; exit 1; }; done
 # expected values per chunk line: (2*n1+1) * (2*n2+1), n = animals in the group's BAM list
 n1=$(grep -c . $SAF/bams_fst_${G1}.txt); n2=$(grep -c . $SAF/bams_fst_${G2}.txt)
 NF_EXP=$(( (2*n1 + 1) * (2*n2 + 1) ))
 echo "Task $T: $PAIR $SCAF (n = $n1, $n2; expected $NF_EXP values per line), start $(date)"
+
+# ---- v2: skip if this scaffold is already complete (set FORCE=1 to rerun) ----
+M=$D/${PAIR}_${SCAF}.mlines
+if [ "${FORCE:-0}" != 1 ] && [ -s "$M" ]; then
+  LAST=$(grep -h "^Finished ${PAIR} ${SCAF}: " $(ls -t $LOG/fst_auto_2dsfs.*.out 2>/dev/null) /dev/null | head -n 1)
+  NL_LOG=$(echo "$LAST" | sed -n 's/^Finished .*: \([0-9]*\) chunk line.*/\1/p')
+  if [ -n "$NL_LOG" ] && [ "$NL_LOG" -eq "$(grep -c . $M)" ] && [ "$(awk -v n=$NF_EXP 'NF != n' $M | wc -l)" -eq 0 ]; then
+    echo "SKIPPED $PAIR $SCAF: already complete ($NL_LOG chunk lines; set FORCE=1 to rerun): $(date)"
+    exit 0
+  fi
+fi
 
 realSFS $S1 $S2 -P $SLURM_CPUS_PER_TASK -nSites 20000000 -maxIter 100 -tole 1e-6 \
     > $D/${PAIR}_${SCAF}.mlines 2> $D/${PAIR}_${SCAF}.realSFS.log
