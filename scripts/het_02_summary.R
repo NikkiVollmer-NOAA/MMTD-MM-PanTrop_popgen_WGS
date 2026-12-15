@@ -1,4 +1,6 @@
-# het_02_summary.R  (v1, 15 Dec 2026)
+# het_02_summary.R  (v2, 15 Dec 2026; v1 the same day)
+# v2: reports the achieved depth after downsampling (het_01 v2, column depth_achieved): its range across animals and
+#   by region, and the Spearman correlation of heterozygosity with it (should be close to 0).
 # Individual heterozygosity (record log section 5; design decided NV 15 Dec 2026): where do the ATL animals fall
 # among GoM animals? Input: het_01_individual.sh results (saf_autosomes/het_auto/<ID>_het.tsv), all animals
 # downsampled to 5x with the 2-10-read filter, so depth differences cannot drive the comparison.
@@ -22,11 +24,14 @@ r <- do.call(rbind, lapply(f, read.delim))
 h <- read.delim(tab); h <- h[h$keep_5x %in% c(TRUE, "TRUE"), ]
 miss <- setdiff(h$Sample, r$ID)
 if (length(miss)) stop(length(miss), " animal(s) without a result, e.g. ", paste(head(miss, 5), collapse = ", "))
-stopifnot(nrow(r) == nrow(h), !anyDuplicated(r$ID), !anyNA(r$het_unmasked), !anyNA(r$het_masked))
+stopifnot(nrow(r) == nrow(h), !anyDuplicated(r$ID), !anyNA(r$het_unmasked), !anyNA(r$het_masked), !anyNA(r$depth_achieved))
 r$region <- ifelse(r$group == "GoM142", "GoM", "ATL")
 gom <- r[r$region == "GoM", ]; atl <- r[r$region == "ATL", ]
 stopifnot(nrow(gom) == sum(h$group == "GoM142"), nrow(atl) == sum(h$group != "GoM142"))
 
+cat(sprintf("Achieved depth after downsampling (sites kept): all %.2f-%.2fx (median %.2f); GoM median %.2f, ATL median %.2f\n",
+            min(r$depth_achieved), max(r$depth_achieved), median(r$depth_achieved),
+            median(r$depth_achieved[r$group == "GoM142"]), median(r$depth_achieved[r$group != "GoM142"])))
 res <- list()
 for (v in c("het_unmasked", "het_masked")) {
   g <- gom[[v]]; med <- median(g); n <- length(g)
@@ -45,6 +50,8 @@ for (v in c("het_unmasked", "het_masked")) {
   cat(sprintf("  ATL8 (n = %d) median %.6f vs GoM %.6f: Wilcoxon p = %.3f\n", length(a8), median(a8), med, w$p.value))
   ct <- cor.test(r[[v]], r$depth_table, method = "spearman", exact = FALSE)
   cat(sprintf("  check: heterozygosity vs original depth, Spearman rho = %.2f (p = %.3g), all %d animals\n", ct$estimate, ct$p.value, nrow(r)))
+  ca <- cor.test(r[[v]], r$depth_achieved, method = "spearman", exact = FALSE)
+  cat(sprintf("  check: heterozygosity vs achieved depth, Spearman rho = %.2f (p = %.3g)\n", ca$estimate, ca$p.value))
   res[[length(res)]]$wilcox_ATL8_p <- w$p.value
 }
 res <- do.call(rbind, lapply(res, function(x) { if (is.null(x$wilcox_ATL8_p)) x$wilcox_ATL8_p <- NA; x }))
