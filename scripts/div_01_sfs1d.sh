@@ -10,7 +10,12 @@
 #SBATCH --output=%x.%A.%a.out
 #SBATCH --error=%x.%A.%a.err
 #SBATCH --array=21-80
-# div_01_sfs1d.sh  (v1, 15 Dec 2026)
+# div_01_sfs1d.sh  (v2, 15 Dec 2026; v1 the same day)
+# v2: -maxIter can be set at submission (MAXITER, default 100 = v1 and the original). Used for GoM142 scaffolds 1 and 5
+#   (decided NV 15 Dec 2026): in v1 (job 221767) the last, partial chunk of each (~1.4 M and ~0.2 M sites; 285 values)
+#   reached iteration 100 without meeting -tole 1e-6 (largest change per iteration 0.7 and 0.1 sites); all full chunks
+#   stopped by iteration 16-24. Rerun with 500; chunks that stop before 100 give identical results under either cap:
+#   sbatch --array=1,5 --export=ALL,MAXITER=500,FORCE=1 div_01_sfs1d.sh
 # pi and Tajima's D rerun (record log section 5; design decided NV 15 Dec 2026), step 1: folded 1D SFS per group and
 # scaffold, from the F_ST SAFs (angsd_saf_autosomes.sh: scaffolds 1-20, -minMapQ 20 -minQ 20, data in >= 50% of the group).
 # Same route as the March runs (realSFS_array_w.sh: 1D SFS -> saf2theta -> thetaStat) and the same 1D-SFS settings
@@ -31,6 +36,7 @@ SAF=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/saf_autos
 OUT=$SAF/div_auto
 
 T=$SLURM_ARRAY_TASK_ID
+MAXITER=${MAXITER:-100}
 G=$(( (T - 1) / 20 )); N=$(( (T - 1) % 20 + 1 ))
 GROUPS_=(GoM142 ATL8 ATL6 ETP4)
 [ "$T" -ge 1 ] && [ "$T" -le 80 ] || { echo "ERROR: task $T (must be 1-80)"; exit 1; }
@@ -50,14 +56,14 @@ ok(){ [ -s $M ] && [ "$(awk '{print NF}' $M | sort -u | wc -l)" -eq 1 ] && \
 if [ "${FORCE:-0}" != 1 ] && ok && grep -q "^Finished" $D/${GRP}_${SCAF}.done 2>/dev/null; then
   echo "SKIPPED $GRP $SCAF: already complete: $(date)"; exit 0
 fi
-echo "Task $T: $GRP ($NIND animals) $SCAF, start $(date)"
+echo "Task $T: $GRP ($NIND animals) $SCAF, -maxIter $MAXITER, start $(date)"
 
-realSFS $S.saf.idx -fold 1 -P $SLURM_CPUS_PER_TASK -nSites 20000000 -maxIter 100 -tole 1e-6 > $M 2> $L
+realSFS $S.saf.idx -fold 1 -P $SLURM_CPUS_PER_TASK -nSites 20000000 -maxIter $MAXITER -tole 1e-6 > $M 2> $L
 STATUS=$?
 NL=$(grep -c . $M); NB=$(grep -c 'Breaking EM' $L)
 MAXIT=$(grep -o 'Breaking EM.*iter:[0-9]*' $L | sed 's/.*iter://' | sort -n | tail -n 1)
 if [ $STATUS -eq 0 ] && ok; then
-  echo "Finished $GRP $SCAF: $NL chunk line(s), $(head -n 1 $M | awk '{print NF}') values each, EM stopped by iteration $MAXIT: $(date)" | tee $D/${GRP}_${SCAF}.done
+  echo "Finished $GRP $SCAF: $NL chunk line(s), $(head -n 1 $M | awk '{print NF}') values each, EM stopped by iteration $MAXIT (cap $MAXITER): $(date)" | tee $D/${GRP}_${SCAF}.done
 else
   echo "FAILED $GRP $SCAF (realSFS exit $STATUS; $NL lines; $NB EM stops; values per line: $(awk '{print NF}' $M | sort -u | tr '\n' ' ')): $(date)"
   rm -f $D/${GRP}_${SCAF}.done; exit 1
