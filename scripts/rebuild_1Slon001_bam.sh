@@ -10,7 +10,7 @@
 #SBATCH --output=%x.%j.out
 #SBATCH --error=%x.%j.err
 
-# rebuild_1Slon001_bam.sh  (14 Dec 2026)
+# rebuild_1Slon001_bam.sh  (v3, 15 Dec 2026; v1/v2 14 Dec)
 # Rebuild the BAM of 1Slon001 (S. longirostris, mother of 1Slon001f) from its own reads only.
 # Why: Bam_merge.sh selected lane BAMs with find -name "${sample}*.bam" (prefix match), so the existing
 #   1Slon001_clipped_realigned.bam also contains all lanes of 1Slon001f (read groups SM:1Slon001 and SM:1Slon001f;
@@ -34,6 +34,14 @@
 #   soft open-file limit to the hard limit at the start; the markdup command itself is unchanged. Restart skips the
 #   finished lane BAMs (as before) and now also the merge if 1Slon001.combined.bam exists and passes samtools quickcheck;
 #   leftover sambamba temp folders from the failed run are removed before markdup.
+# v3 (15 Dec 2026): v2 run 221672 was killed at markdup (out of memory at 80G); rerun 221732 (himem, --mem=200G,
+#   unchanged script) completed markdup and clipOverlap, then GATK 3.8 stopped at once with "Could not find walker with
+#   name: IndelRealigner": the node's default java is now Java 17 (updated Jul 2026); GATK 3.8 needs Java 8 (the
+#   realignment scripts never loaded Java, so the 2025 runs used the then-default). Fixes, no change to the results:
+#   (a) GATK runs with Java 8 by full path (/usr/lib/jvm/jre-1.8.0/bin/java; the script stops unless it reports 1.8);
+#   (b) markdup and clipOverlap are skipped when their outputs exist and pass samtools quickcheck (clipped BAM also
+#       needs its index), as the lane alignments and the merge already were.
+#   Rerun: sbatch rebuild_1Slon001_bam.sh   (header resources suffice: realignment only, java -Xmx60g)
 
 set -uo pipefail
 module load aligners/bwa-mem2/2.2.1
@@ -45,6 +53,7 @@ REFGZ=/scratch2/nvollmer/refseq/Stenella_attenuata_HiC.fasta.gz      # bwa-mem2 
 REF=/scratch2/nvollmer/refseq/Stenella_attenuata_HiC.fasta           # uncompressed + .fai + .dict (GATK)
 INTERVALS=/scratch2/nvollmer/analysis/Clipped/intervals/concat.intervals
 GATK=~/bin/GenomeAnalysisTK.jar
+JAVA8=/usr/lib/jvm/jre-1.8.0/bin/java                              # v3: GATK 3.8 needs Java 8
 SAMBAMBA=~/bin/sambamba-1.0.1-linux-amd64-static
 TRIM=/scratch2/nvollmer/scripts/trimmed_trimmomatic
 OLD=/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/${ID}_clipped_realigned.bam
@@ -62,7 +71,10 @@ for x in $LANES; do
   IFS=: read run dir lane <<< "$x"
   for r in R1 R2; do f=$TRIM/$dir/${ID}_S59_${lane}_paired.$r.fq.gz; [ -s "$f" ] || fail "missing $f"; done
 done
-for f in $REFGZ.0123 $REFGZ.bwt.2bit.64 $REFGZ.pac $REFGZ.amb $REFGZ.ann $REF $REF.fai $INTERVALS $GATK $SAMBAMBA $OLD; do [ -e "$f" ] || fail "missing $f"; done   # bwa-mem2 needs only the index files (Jan 2025), not the .fasta.gz itself
+for f in $REFGZ.0123 $REFGZ.bwt.2bit.64 $REFGZ.pac $REFGZ.amb $REFGZ.ann $REF $REF.fai $INTERVALS $GATK $JAVA8 $SAMBAMBA $OLD; do [ -e "$f" ] || fail "missing $f"; done   # bwa-mem2 needs only the index files (Jan 2025), not the .fasta.gz itself
+JV=$($JAVA8 -version 2>&1 | head -n 1)
+echo "$JV" | grep -q '"1\.8' || fail "Java 8 needed for GATK 3.8, got: $JV"
+echo "GATK java: $JV"
 echo "inputs OK, start $(date)"
 
 # ---- 1. align each lane ----
@@ -87,19 +99,25 @@ else
   samtools merge -@ 4 - $LANE_BAMS | samtools sort -@ 4 -T tmp/${ID}.merge -O bam -o ${ID}.combined.bam || fail "merge"
 fi
 
-# ---- 3. mark duplicates ----
-echo "[$(date)] sambamba markdup"
-rm -rf "${OUT:?}"/tmp/sambamba-pid*
-$SAMBAMBA markdup --nthreads=$T --tmpdir=$OUT/tmp ${ID}.combined.bam ${ID}_mkdup.bam || fail "markdup"
-
-# ---- 4. clip overlapping read pairs ----
-echo "[$(date)] clipOverlap"
-bam clipOverlap --in ${ID}_mkdup.bam --out ${ID}_clipped.bam --stats --poolSize 10000000 || fail "clipOverlap"
-samtools index ${ID}_clipped.bam || fail "index clipped"
+# ---- 3-4. mark duplicates, clip overlapping read pairs (v3: skipped if already complete) ----
+if [ -s ${ID}_clipped.bam ] && [ -s ${ID}_clipped.bam.bai ] && samtools quickcheck ${ID}_clipped.bam; then
+  echo "[$(date)] markdup + clipOverlap: ${ID}_clipped.bam (+ .bai) exists and passes quickcheck - skipped"
+else
+  if [ -s ${ID}_mkdup.bam ] && samtools quickcheck ${ID}_mkdup.bam; then
+    echo "[$(date)] markdup: ${ID}_mkdup.bam exists and passes quickcheck - skipped"
+  else
+    echo "[$(date)] sambamba markdup"
+    rm -rf "${OUT:?}"/tmp/sambamba-pid*
+    $SAMBAMBA markdup --nthreads=$T --tmpdir=$OUT/tmp ${ID}.combined.bam ${ID}_mkdup.bam || fail "markdup"
+  fi
+  echo "[$(date)] clipOverlap"
+  bam clipOverlap --in ${ID}_mkdup.bam --out ${ID}_clipped.bam --stats --poolSize 10000000 || fail "clipOverlap"
+  samtools index ${ID}_clipped.bam || fail "index clipped"
+fi
 
 # ---- 5. indel realignment ----
 echo "[$(date)] IndelRealigner"
-java -Xmx60g -Djava.io.tmpdir=$OUT/tmp -jar $GATK -T IndelRealigner -R $REF -I ${ID}_clipped.bam \
+$JAVA8 -Xmx60g -Djava.io.tmpdir=$OUT/tmp -jar $GATK -T IndelRealigner -R $REF -I ${ID}_clipped.bam \
   -targetIntervals $INTERVALS --consensusDeterminationModel USE_READS -o ${ID}_clipped_realigned.bam || fail "IndelRealigner"
 [ -s ${ID}_clipped_realigned.bai ] && mv ${ID}_clipped_realigned.bai ${ID}_clipped_realigned.bam.bai
 samtools index ${ID}_clipped_realigned.bam 2>/dev/null
