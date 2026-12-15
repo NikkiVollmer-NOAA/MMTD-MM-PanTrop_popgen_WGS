@@ -29,6 +29,11 @@
 # Output: OUT/1Slon001_clipped_realigned.bam (+ .bai). The existing BAM is not touched.
 # Checks at the end: only SM:1Slon001 in the read groups; merge record lists only 1Slon001 lanes; read count compared
 #   with the 1Slon001 read groups of the existing (mixed) BAM.
+# v2 (14 Dec 2026, evening): first run (job 221608) aligned and merged, then sambamba markdup failed with
+#   "Too many open files" (its temporary files exceeded the per-process open-file limit). Fix (NV, option A): raise the
+#   soft open-file limit to the hard limit at the start; the markdup command itself is unchanged. Restart skips the
+#   finished lane BAMs (as before) and now also the merge if 1Slon001.combined.bam exists and passes samtools quickcheck;
+#   leftover sambamba temp folders from the failed run are removed before markdup.
 
 set -uo pipefail
 module load aligners/bwa-mem2/2.2.1
@@ -48,6 +53,8 @@ T=$SLURM_CPUS_PER_TASK
 mkdir -p $OUT/lanes $OUT/tmp
 cd $OUT
 fail() { echo "FAILED: $1 ($(date))"; exit 1; }
+ulimit -n $(ulimit -Hn) || fail "could not raise open-file limit"
+echo "open-file limit: $(ulimit -n)"
 
 # run tag : trimmed-file folder : lane
 LANES="NOA015:NOA015:L001 NOA015:NOA015:L002 NOA015:NOA015:L003 NOA015rerun:NOA015rerun:L001 NOA015rerun:NOA015rerun:L002"
@@ -73,11 +80,16 @@ for x in $LANES; do
 done
 
 # ---- 2. merge exactly these lanes ----
-echo "[$(date)] merge:$LANE_BAMS"
-samtools merge -@ 4 - $LANE_BAMS | samtools sort -@ 4 -T tmp/${ID}.merge -O bam -o ${ID}.combined.bam || fail "merge"
+if [ -s ${ID}.combined.bam ] && samtools quickcheck ${ID}.combined.bam; then
+  echo "[$(date)] merge: ${ID}.combined.bam exists and passes quickcheck - skipped"
+else
+  echo "[$(date)] merge:$LANE_BAMS"
+  samtools merge -@ 4 - $LANE_BAMS | samtools sort -@ 4 -T tmp/${ID}.merge -O bam -o ${ID}.combined.bam || fail "merge"
+fi
 
 # ---- 3. mark duplicates ----
 echo "[$(date)] sambamba markdup"
+rm -rf "${OUT:?}"/tmp/sambamba-pid*
 $SAMBAMBA markdup --nthreads=$T --tmpdir=$OUT/tmp ${ID}.combined.bam ${ID}_mkdup.bam || fail "markdup"
 
 # ---- 4. clip overlapping read pairs ----
