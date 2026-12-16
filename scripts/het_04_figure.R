@@ -1,5 +1,7 @@
 # het_04_figure.R  (v2, 16 Dec 2026; v1 the same day)
 # v2: runs on NV's PC only (one folder setting at the top); tighter legend (one row, shorter labels).
+#   Same day: consistent legend labels; also writes a one-panel unmasked figure (unmasked = the main version, as in
+#   het_02; the masked panel looks the same, see the two-panel figure).
 # Supplementary figure for the depth-matched heterozygosity comparison (het_03; design NV 16 Dec 2026).
 # Two panels, unmasked | repeat-masked. x = original autosomal depth (log), y = heterozygosity after downsampling to 5x.
 #   GoM animals: grey dots. Library-artefact animals (het_exclude_library.txt; left out of the comparison): open grey
@@ -8,7 +10,8 @@
 #   blue; an ATL library-artefact animal, Satt008: open blue, labelled). Colours: categorical slot 1 (#257de0) and a context grey, checked with the dataviz palette validator.
 # Inputs: het_summary.tsv (all animals) and het_summary_exclLib.tsv (comparison set), from het_02 v3 on SEDNA
 #   (saf_autosomes/het_auto/), copied to the folder below.
-# Run on NV's PC (R 4.6.1, base R only): source this file in RStudio. Writes het_depth_figure.pdf and .png there.
+# Run on NV's PC (R 4.6.1, base R only): source this file in RStudio. Writes there het_depth_figure.pdf/.png (two
+#   panels) and het_depth_figure_unmasked.pdf/.png (one panel).
 
 base <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/heterozygosity"   # folder with the two .tsv files
 all <- read.delim(file.path(base, "het_summary.tsv"))
@@ -52,28 +55,36 @@ draw <- function(v, title) {
   text(atl$depth_table, atl[[v]], atl$ID, pos = ifelse(atl$ID %in% names(lab_pos), lab_pos[atl$ID], 4), offset = 0.45, cex = 0.75, col = INK)
 }
 
-out <- function(dev_open) {
-  dev_open(); layout(matrix(c(1, 2, 3, 3), 2, byrow = TRUE), heights = c(1, 0.09))
-  draw("het_unmasked", "Unmasked"); draw("het_masked", "Repeat-masked")
+out <- function(dev_open, two = TRUE) {
+  dev_open()
+  if (two) { layout(matrix(c(1, 2, 3, 3), 2, byrow = TRUE), heights = c(1, 0.09))
+    draw("het_unmasked", "Unmasked"); draw("het_masked", "Repeat-masked")
+  } else { layout(matrix(1:2, 2), heights = c(1, 0.15)); draw("het_unmasked", "") }
   par(mar = c(0, 0, 0, 0)); plot.new()
   # legend laid out by hand: one centred row, items spaced by their text width
   plot.window(xlim = c(0, 1), ylim = c(0, 1))
-  labs <- c("GoM", "GoM, library artefact (excluded)", "GoM median of 10 nearest in depth, 10-90% band",
+  labs <- c("GoM", "GoM, excluded (library artefact)", "GoM median of 10 nearest in depth, 10-90% band",
             "ATL", "ATL, excluded (relative or library artefact)")
   cx <- 0.85; key <- 0.022; gap <- 0.03
   w <- strwidth(labs, cex = cx) + key + 0.006
-  x0 <- (1 - (sum(w) + gap * (length(w) - 1))) / 2
-  xs <- x0 + c(0, cumsum(w + gap))[seq_along(w)]
-  y <- 0.5
-  points(xs[1] + key / 2, y, pch = 16, col = adjustcolor(GREY, 0.75), cex = 1)
-  points(xs[2] + key / 2, y, pch = 1, col = GREY, cex = 1.1, lwd = 1.2)
-  rect(xs[3], y - 0.18, xs[3] + key, y + 0.18, col = adjustcolor(GREY, 0.18), border = NA)
-  segments(xs[3], y, xs[3] + key, y, col = GREY, lwd = 2)
-  points(xs[4] + key / 2, y, pch = 16, col = BLUE, cex = 1.4)
-  points(xs[5] + key / 2, y, pch = 1, col = BLUE, cex = 1.3, lwd = 2)
+  rows <- if (sum(w) + gap * 4 <= 0.98) list(1:5) else list(1:3, 4:5)   # one row if it fits, else two
+  ys <- if (length(rows) == 1) 0.5 else c(0.72, 0.28)
+  xs <- numeric(5); y <- numeric(5)
+  for (r in seq_along(rows)) { i <- rows[[r]]
+    x0 <- (1 - (sum(w[i]) + gap * (length(i) - 1))) / 2
+    xs[i] <- x0 + c(0, cumsum(w[i] + gap))[seq_along(i)]; y[i] <- ys[r] }
+  hb <- if (length(rows) == 1) 0.18 else 0.1
+  points(xs[1] + key / 2, y[1], pch = 16, col = adjustcolor(GREY, 0.75), cex = 1)
+  points(xs[2] + key / 2, y[2], pch = 1, col = GREY, cex = 1.1, lwd = 1.2)
+  rect(xs[3], y[3] - hb, xs[3] + key, y[3] + hb, col = adjustcolor(GREY, 0.18), border = NA)
+  segments(xs[3], y[3], xs[3] + key, y[3], col = GREY, lwd = 2)
+  points(xs[4] + key / 2, y[4], pch = 16, col = BLUE, cex = 1.4)
+  points(xs[5] + key / 2, y[5], pch = 1, col = BLUE, cex = 1.3, lwd = 2)
   text(xs + key + 0.006, y, labs, adj = c(0, 0.5), cex = cx, col = INK)
   invisible(dev.off())
 }
 out(function() pdf(file.path(base, "het_depth_figure.pdf"), width = 12, height = 6))
 out(function() png(file.path(base, "het_depth_figure.png"), width = 12, height = 6, units = "in", res = 200))
-cat("Written to", file.path(base, "het_depth_figure.pdf"), "and .png\n")
+out(function() pdf(file.path(base, "het_depth_figure_unmasked.pdf"), width = 9.5, height = 6.4), two = FALSE)
+out(function() png(file.path(base, "het_depth_figure_unmasked.png"), width = 9.5, height = 6.4, units = "in", res = 200), two = FALSE)
+cat("Written to", base, ": het_depth_figure (two panels) and het_depth_figure_unmasked (one panel), .pdf and .png\n")
