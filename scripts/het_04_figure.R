@@ -11,8 +11,7 @@
 # Writes het_auto/het_depth_figure.pdf and .png (base R only).
 
 args <- commandArgs(trailingOnly = TRUE)
-base <- if (length(args) >= 1) args[1] else if (exists("het_dir")) het_dir else
-  "/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/saf_autosomes/het_auto"
+base <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/heterozygosity"
 all <- read.delim(file.path(base, "het_summary.tsv"))
 sub <- read.delim(file.path(base, "het_summary_exclLib.tsv"))
 stopifnot(all(sub$ID %in% all$ID))
