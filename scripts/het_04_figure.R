@@ -1,17 +1,16 @@
-# het_04_figure.R  (v1, 16 Dec 2026)
+# het_04_figure.R  (v2, 16 Dec 2026; v1 the same day)
+# v2: runs on NV's PC only (one folder setting at the top); tighter legend (one row, shorter labels).
 # Supplementary figure for the depth-matched heterozygosity comparison (het_03; design NV 16 Dec 2026).
 # Two panels, unmasked | repeat-masked. x = original autosomal depth (log), y = heterozygosity after downsampling to 5x.
 #   GoM animals: grey dots. Library-artefact animals (het_exclude_library.txt; left out of the comparison): open grey
 #   circles. GoM depth trend: median of the 10 nearest GoM animals in log(depth) (the k of het_03), shaded band = their
 #   10th-90th percentile, along a grid of depths. ATL animals: blue, labelled (7Satt013, relative of 7Satt014: open
 #   blue; an ATL library-artefact animal, Satt008: open blue, labelled). Colours: categorical slot 1 (#257de0) and a context grey, checked with the dataviz palette validator.
-# Inputs: het_auto/het_summary.tsv (all animals) and het_summary_exclLib.tsv (comparison set), from het_02 v3.
-# Run:  module load R/4.6.1; Rscript het_04_figure.R [het_auto folder]
-#   or in RStudio (local copy of the two .tsv files):  het_dir <- "<folder with the .tsv files>"; source("het_04_figure.R")
-# Writes het_auto/het_depth_figure.pdf and .png (base R only).
+# Inputs: het_summary.tsv (all animals) and het_summary_exclLib.tsv (comparison set), from het_02 v3 on SEDNA
+#   (saf_autosomes/het_auto/), copied to the folder below.
+# Run on NV's PC (R 4.6.1, base R only): source this file in RStudio. Writes het_depth_figure.pdf and .png there.
 
-args <- commandArgs(trailingOnly = TRUE)
-base <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/heterozygosity"
+base <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/heterozygosity"   # folder with the two .tsv files
 all <- read.delim(file.path(base, "het_summary.tsv"))
 sub <- read.delim(file.path(base, "het_summary_exclLib.tsv"))
 stopifnot(all(sub$ID %in% all$ID))
@@ -54,14 +53,25 @@ draw <- function(v, title) {
 }
 
 out <- function(dev_open) {
-  dev_open(); layout(matrix(c(1, 2, 3, 3), 2, byrow = TRUE), heights = c(1, 0.16))
+  dev_open(); layout(matrix(c(1, 2, 3, 3), 2, byrow = TRUE), heights = c(1, 0.09))
   draw("het_unmasked", "Unmasked"); draw("het_masked", "Repeat-masked")
   par(mar = c(0, 0, 0, 0)); plot.new()
-  legend("center", ncol = 3, bty = "n", cex = 0.95, x.intersp = 0.8, text.width = NA, text.col = INK,
-         legend = c("GoM", "GoM, library artefact (not compared)", "GoM median of 10 nearest in depth (10-90% band)",
-                    "ATL", "ATL, not in the test (relative of 7Satt014, or library artefact)"),
-         pch = c(16, 1, NA, 16, 1), lty = c(NA, NA, 1, NA, NA), lwd = c(NA, 1.2, 2, NA, 2),
-         col = c(GREY, GREY, GREY, BLUE, BLUE), pt.cex = c(1, 1.1, NA, 1.4, 1.4))
+  # legend laid out by hand: one centred row, items spaced by their text width
+  plot.window(xlim = c(0, 1), ylim = c(0, 1))
+  labs <- c("GoM", "GoM, library artefact (excluded)", "GoM median of 10 nearest in depth, 10-90% band",
+            "ATL", "ATL, excluded (relative or library artefact)")
+  cx <- 0.85; key <- 0.022; gap <- 0.03
+  w <- strwidth(labs, cex = cx) + key + 0.006
+  x0 <- (1 - (sum(w) + gap * (length(w) - 1))) / 2
+  xs <- x0 + c(0, cumsum(w + gap))[seq_along(w)]
+  y <- 0.5
+  points(xs[1] + key / 2, y, pch = 16, col = adjustcolor(GREY, 0.75), cex = 1)
+  points(xs[2] + key / 2, y, pch = 1, col = GREY, cex = 1.1, lwd = 1.2)
+  rect(xs[3], y - 0.18, xs[3] + key, y + 0.18, col = adjustcolor(GREY, 0.18), border = NA)
+  segments(xs[3], y, xs[3] + key, y, col = GREY, lwd = 2)
+  points(xs[4] + key / 2, y, pch = 16, col = BLUE, cex = 1.4)
+  points(xs[5] + key / 2, y, pch = 1, col = BLUE, cex = 1.3, lwd = 2)
+  text(xs + key + 0.006, y, labs, adj = c(0, 0.5), cex = cx, col = INK)
   invisible(dev.off())
 }
 out(function() pdf(file.path(base, "het_depth_figure.pdf"), width = 12, height = 6))
