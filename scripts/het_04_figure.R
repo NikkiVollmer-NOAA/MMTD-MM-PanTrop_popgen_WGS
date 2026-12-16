@@ -7,10 +7,11 @@
 #   blue; an ATL library-artefact animal, Satt008: open blue, labelled). Colours: categorical slot 1 (#257de0) and a context grey, checked with the dataviz palette validator.
 # Inputs: het_auto/het_summary.tsv (all animals) and het_summary_exclLib.tsv (comparison set), from het_02 v3.
 # Run:  module load R/4.6.1; Rscript het_04_figure.R [het_auto folder]
+#   or in RStudio (local copy of the two .tsv files):  het_dir <- "<folder with the .tsv files>"; source("het_04_figure.R")
 # Writes het_auto/het_depth_figure.pdf and .png (base R only).
 
 args <- commandArgs(trailingOnly = TRUE)
-base <- if (length(args) >= 1) args[1] else
+base <- if (length(args) >= 1) args[1] else if (exists("het_dir")) het_dir else
   "/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/saf_autosomes/het_auto"
 all <- read.delim(file.path(base, "het_summary.tsv"))
 sub <- read.delim(file.path(base, "het_summary_exclLib.tsv"))
