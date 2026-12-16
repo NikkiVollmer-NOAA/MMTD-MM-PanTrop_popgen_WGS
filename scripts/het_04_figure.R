@@ -7,7 +7,7 @@
 #   GoM animals: grey dots. Library-artefact animals (het_exclude_library.txt; left out of the comparison): open grey
 #   circles. GoM depth trend: median of the 10 nearest GoM animals in log(depth) (the k of het_03), shaded band = their
 #   10th-90th percentile, along a grid of depths. ATL animals: blue, labelled (7Satt013, relative of 7Satt014: open
-#   blue; an ATL library-artefact animal, Satt008: open blue, labelled). Colours: categorical slot 1 (#257de0) and a context grey, checked with the dataviz palette validator.
+#   blue; an ATL library-artefact animal, Satt008: open blue, labelled with its ID only; the legend says why). Colours: categorical slot 1 (#257de0) and a context grey, checked with the dataviz palette validator.
 # Inputs: het_summary.tsv (all animals) and het_summary_exclLib.tsv (comparison set), from het_02 v3 on SEDNA
 #   (saf_autosomes/het_auto/), copied to the folder below.
 # Run on NV's PC (R 4.6.1, base R only): source this file in RStudio. Writes there het_depth_figure.pdf/.png (two
@@ -46,7 +46,7 @@ draw <- function(v, title) {
   eg <- exc[exc$region == "GoM", ]; ea <- exc[exc$region == "ATL", ]
   points(eg$depth_table, eg[[v]], pch = 1, col = GREY, cex = 1.1, lwd = 1.2)
   points(ea$depth_table, ea[[v]], pch = 1, col = BLUE, cex = 1.4, lwd = 2)  # ATL library artefact (Satt008)
-  if (nrow(ea)) text(ea$depth_table, ea[[v]], paste0(ea$ID, " (library artefact)"), pos = 4, offset = 0.45, cex = 0.75, col = INK)
+  if (nrow(ea)) text(ea$depth_table, ea[[v]], ea$ID, pos = 4, offset = 0.45, cex = 0.75, col = INK)
   points(gom$depth_table, gom[[v]], pch = 16, col = adjustcolor(GREY, 0.75), cex = 1)
   rel <- atl$group != "ATL8"
   points(atl$depth_table, atl[[v]], pch = ifelse(rel, 21, 21), bg = ifelse(rel, "white", BLUE), col = "white",
