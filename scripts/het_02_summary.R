@@ -1,4 +1,8 @@
-# het_02_summary.R  (v2, 15 Dec 2026; v1 the same day)
+# het_02_summary.R  (v3, 16 Dec 2026; v2 15 Dec, v1 the same day)
+# v3: optional second argument = a file of animal IDs to leave out (one per line, # = comment). Used for the
+#   library-artefact list (decided NV 16 Dec 2026): the union of the two lists made before these results, the 12 PCA
+#   'July 2009' / kinship-hub libraries (2 Dec) and the 14 repeat-enriched high-Y females (1 Dec), file
+#   het_exclude_library.txt. Without it the output is unchanged; with it the outputs get the suffix _exclLib.
 # v2: reports the achieved depth after downsampling (het_01 v2, column depth_achieved): its range across animals and
 #   by region, and the Spearman correlation of heterozygosity with it (should be close to 0).
 # Individual heterozygosity (record log section 5; design decided NV 15 Dec 2026): where do the ATL animals fall
@@ -11,13 +15,15 @@
 #   - group comparison, the 8 unrelated ATL animals (ATL8, as in F_ST) vs GoM: Wilcoxon rank-sum test (two-sided);
 #   - check: Spearman correlation of heterozygosity with the animals' original depth (after downsampling it should
 #     be close to 0; a clear correlation would mean depth still matters).
-# Run:  module load R/4.6.1; Rscript het_02_summary.R [het_auto folder]
+# Run:  module load R/4.6.1; Rscript het_02_summary.R [het_auto folder] [exclusion list]
 # Writes het_auto/het_summary.tsv (all animals), het_atl_vs_gom.tsv and het_plot.pdf.
 
 args <- commandArgs(trailingOnly = TRUE)
 base <- if (length(args) >= 1) args[1] else
   "/scratch2/nvollmer/analysis/Clipped/Clipped_Realigned/ANGSDresults/saf_autosomes/het_auto"
 tab <- file.path(dirname(dirname(base)), "het_depths.tsv")
+excl <- if (length(args) >= 2) { x <- trimws(sub("#.*", "", readLines(args[2]))); x[x != ""] } else character(0)
+suf <- if (length(excl)) "_exclLib" else ""
 
 f <- list.files(base, pattern = "_het\\.tsv$", full.names = TRUE)
 r <- do.call(rbind, lapply(f, read.delim))
@@ -28,6 +34,13 @@ stopifnot(nrow(r) == nrow(h), !anyDuplicated(r$ID), !anyNA(r$het_unmasked), !any
 r$region <- ifelse(r$group == "GoM142", "GoM", "ATL")
 gom <- r[r$region == "GoM", ]; atl <- r[r$region == "ATL", ]
 stopifnot(nrow(gom) == sum(h$group == "GoM142"), nrow(atl) == sum(h$group != "GoM142"))
+if (length(excl)) {
+  inn <- intersect(excl, r$ID)
+  cat(sprintf("Leaving out %d of %d listed animals (the rest are not among the >= 5x animals): %s\n",
+              length(inn), length(excl), paste(inn, collapse = ", ")))
+  cat(sprintf("  of which ATL: %s\n", paste(intersect(inn, atl$ID), collapse = ", ")))
+  r <- r[!r$ID %in% excl, ]; gom <- r[r$region == "GoM", ]; atl <- r[r$region == "ATL", ]
+}
 
 cat(sprintf("Achieved depth after downsampling (sites kept): all %.2f-%.2fx (median %.2f); GoM median %.2f, ATL median %.2f\n",
             min(r$depth_achieved), max(r$depth_achieved), median(r$depth_achieved),
@@ -55,10 +68,10 @@ for (v in c("het_unmasked", "het_masked")) {
   res[[length(res)]]$wilcox_ATL8_p <- w$p.value
 }
 res <- do.call(rbind, lapply(res, function(x) { if (is.null(x$wilcox_ATL8_p)) x$wilcox_ATL8_p <- NA; x }))
-write.table(r, file.path(base, "het_summary.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
-write.table(res, file.path(base, "het_atl_vs_gom.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+write.table(r, file.path(base, paste0("het_summary", suf, ".tsv")), sep = "\t", quote = FALSE, row.names = FALSE)
+write.table(res, file.path(base, paste0("het_atl_vs_gom", suf, ".tsv")), sep = "\t", quote = FALSE, row.names = FALSE)
 
-pdf(file.path(base, "het_plot.pdf"), width = 10, height = 4.5)
+pdf(file.path(base, paste0("het_plot", suf, ".pdf")), width = 10, height = 4.5)
 par(mfrow = c(1, 3), mar = c(4.5, 4.5, 2, 1))
 for (v in c("het_unmasked", "het_masked")) {
   set.seed(1)

@@ -1,0 +1,21 @@
+# Library-artefact animals, defined before the heterozygosity results (record: unrelated-set PCA 2 Dec 2026;
+# sex-chromosome check 1 Dec 2026). Union of the two lists. Used by het_02_summary.R v3 (decided NV 16 Dec 2026).
+# 12 PCA "July 2009" / kinship-hub libraries (PC1 of the 150 set):
+8Satt119
+8Satt100
+8Satt092
+8Satt077
+8Satt123
+8Satt099
+8Satt108
+8Satt095
+8Satt101
+8Satt096
+8Satt043b
+7Satt018
+# 14 repeat-enriched high-Y females (Y reads in the HiC_scaffold_22 hotspot); those not already listed above:
+Satt008
+9456GOM
+8Satt122
+8Satt134
+9689GOM
