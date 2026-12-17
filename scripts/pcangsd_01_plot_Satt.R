@@ -1,4 +1,5 @@
-# pcangsd_01_plot_Satt.R  (v2, 2 Dec 2026: adds the unrelated sets; sets whose files are missing are skipped)
+# pcangsd_01_plot_Satt.R  (v3, 16 Dec 2026: also saves PNG; 7Satt016 label dropped from plots; title says X removed)
+# (v2, 2 Dec 2026: adds the unrelated sets; sets whose files are missing are skipped)
 # PCA plots from PCAngsd 1.36.4 covariance matrices, autosomes only (HiC_scaffold_1-20), LD-pruned SNPs.
 # Sets: Satt_GOMxATL_154 and Satt_GOMxATL_ETP_158 (+ 4 Eastern Tropical Pacific animals), and their unrelated subsets
 # Satt_GOMxATL_unrel_150 (main figure) and Satt_GOMxATL_ETP_unrel_154 (8Satt152, 8Satt168, 8Satt171, 7Satt013 dropped).
@@ -52,17 +53,15 @@ for (set in sets) {
     k <- as.integer(sub("PC", "", pcs))
     p <- ggplot(df, aes(.data[[pcs[1]]], .data[[pcs[2]]], colour = region, shape = region)) +
       geom_point(size = 2.4, alpha = 0.85) +
-      geom_text(data = df[df$id == flag, ], aes(label = id), colour = "grey20",
-                size = 3, nudge_y = 0.02, show.legend = FALSE) +
       scale_colour_manual(values = cols, name = NULL) +
       scale_shape_manual(values = shps, name = NULL) +
       labs(x = sprintf("%s (%.2f%%)", pcs[1], pve[k[1]]),
            y = sprintf("%s (%.2f%%)", pcs[2], pve[k[2]]),
-           title = paste0(set, ": autosomes, PCAngsd")) +
+           title = paste0(set, ": autosomes only (X removed), PCAngsd")) +
       theme_bw(base_size = 11) +
       theme(panel.grid.minor = element_blank(), legend.position = "right")
-    f <- paste0("PCA_autosomes_", set, "_", pcs[1], "_", pcs[2], ".pdf")
-    ggsave(f, p, width = 6.5, height = 5)
-    cat("Saved", f, "\n")
+    for (ext in c("pdf", "png")) {
+      f <- paste0("PCA_autosomes_", set, "_", pcs[1], "_", pcs[2], ".", ext)
+      ggsave(f, p, width = 6.5, height = 5, dpi = 200); cat("Saved", f, "\n") }
   }
 }
