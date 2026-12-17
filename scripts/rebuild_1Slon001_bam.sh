@@ -5,7 +5,7 @@
 #SBATCH --partition=himem
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=120G
-#SBATCH --time=4-00:00:00
+#SBATCH --time=10-00:00:00   # 17 Dec 2026: was 4 days; GATK set-up with concat.intervals is slow (job 222295 cancelled, rerun 224734)
 #SBATCH --job-name=rebuild_1Slon001
 #SBATCH --output=%x.%j.out
 #SBATCH --error=%x.%j.err
