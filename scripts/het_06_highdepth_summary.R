@@ -1,4 +1,5 @@
-# het_06_highdepth_summary.R  (v1, 17 Dec 2026)
+# het_06_highdepth_summary.R  (v2, 17 Dec 2026: stops if result files are missing (set allow_missing <- TRUE to
+#   summarise a partial set); A/B ratio uses matched pairs only. Code review 17 Dec, item F5. v1 the same day)
 # Summary of het_05_highdepth.sh (jobs 224673 + 224733): heterozygosity at 20x, 24 animals x settings A and B.
 #   A = our het_01 settings at 20x (masked version ~ Morin et al. 2025, Front. Mar. Sci. 12:1562045, Table S6, ANGSD)
 #   B = Westbury et al. 2023, Mol. Ecol. 32:4829-4843 (unmasked version and the 20-Mb chunk median are comparable)
@@ -10,6 +11,7 @@
 #   source this file (or Rscript het_06_highdepth_summary.R <folder>).
 
 options(width = 200)
+allow_missing <- FALSE   # TRUE: summarise even if some of the 48 result files are missing (partial run)
 args <- commandArgs(trailingOnly = TRUE)
 d <- if (length(args)) args[1] else
   "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/heterozygosity/het_hd"
@@ -19,7 +21,7 @@ f <- list.files(d, pattern = "_[AB]_het\\.tsv$", full.names = TRUE)
 r <- do.call(rbind, lapply(f, read.delim))
 cat("Animals in list:", nrow(an), "| result files:", length(f), "(expected", 2 * nrow(an), ")\n")
 miss <- setdiff(paste(rep(an$ID, each = 2), c("A", "B")), paste(r$ID, r$setting))
-if (length(miss)) cat("MISSING:", miss, "\n")
+if (length(miss)) { cat("MISSING:", miss, "\n"); if (!allow_missing) stop(length(miss), " result file(s) missing; check the jobs, or set allow_missing <- TRUE") }
 stopifnot(!anyDuplicated(paste(r$ID, r$setting)), all(r$ID %in% an$ID))
 
 cat("\nAchieved depth (target 20x) by setting:\n")
@@ -38,8 +40,9 @@ rownames(out) <- NULL
 fmt <- out; fmt[, c("median", "min", "max")] <- signif(fmt[, c("median", "min", "max")], 3)
 cat("\nHeterozygosity per bp by setting, measure and group:\n"); print(fmt, row.names = FALSE)
 
-cat("\nA vs B per animal (genome-wide, unmasked): median ratio B/A =",
-    round(median(r$het_unmasked[r$setting == "B"] / r$het_unmasked[r$setting == "A"][match(r$ID[r$setting == "B"], r$ID[r$setting == "A"])]), 3), "\n")
+ab <- merge(r[r$setting == "A", c("ID", "het_unmasked")], r[r$setting == "B", c("ID", "het_unmasked")], by = "ID", suffixes = c("_A", "_B"))
+cat("\nA vs B per animal (genome-wide, unmasked; ", nrow(ab), " animals with both): median ratio B/A = ",
+    round(median(ab$het_unmasked_B / ab$het_unmasked_A), 3), "\n", sep = "")
 cat("Masked vs unmasked (setting A): median ratio =",
     round(median(r$het_masked[r$setting == "A"] / r$het_unmasked[r$setting == "A"]), 3), "\n")
 
@@ -53,7 +56,7 @@ lit <- data.frame(
           0.00333, 0.00172, 0.00079, 0.00066, 0.00039, 0.00027),
   het_DV = c(rep(NA, 7), 0.00095, 0.00041, 0.00082, 0.00039, 0.00033, 0.00005))
 ours <- data.frame(
-  species = "S. attenuata (this study, median)",
+  species = "S. attenuata (this study, median of all animals, GoM + ATL)",
   source = c("setting B, 20-Mb chunk median, unmasked (= Westbury method)", "setting A, genome-wide, masked (~ Morin ANGSD)"),
   het = c(median(r$median20Mb_unmasked[r$setting == "B"]), median(r$het_masked[r$setting == "A"])), het_DV = NA)
 cat("\nComparison with published values (heterozygosity per bp):\n")
