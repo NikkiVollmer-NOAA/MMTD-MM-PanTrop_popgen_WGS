@@ -19,7 +19,8 @@ setwd(dir)
 
 m <- as.data.frame(readxl::read_excel(meta, sheet = "Sheet1"))
 for (cc in c("Sample", "Species", "General Location", "WGS Pop")) m[[cc]] <- trimws(as.character(m[[cc]]))
-C    <- as.matrix(read.table("pcangsd_autosomes_All190.cov"))
+#C    <- as.matrix(read.table("pcangsd_autosomes_All190.cov"))
+C    <- as.matrix(read.table("PCA_LDpruned.covMat"))
 bams <- readLines("bams_All190.txt"); bams <- trimws(bams[nzchar(trimws(bams))])
 file <- basename(bams); ids <- sub("_clipped_realigned\\.bam$", "", file)
 stopifnot(nrow(C) == length(ids), ncol(C) == length(ids), all(file %in% m$Sample), !anyDuplicated(m$Sample))
@@ -53,10 +54,12 @@ for (pcs in list(c("PC1", "PC2"), c("PC1", "PC3"))) {
     scale_colour_manual(values = cols, name = NULL, drop = FALSE) +
     scale_shape_manual(values = shps, name = NULL, drop = FALSE) +
     labs(x = sprintf("%s (%.2f%%)", pcs[1], pve[k[1]]), y = sprintf("%s (%.2f%%)", pcs[2], pve[k[2]]),
-         title = "All 190 samples: autosomes, PCAngsd") +
+         #title = "All 190 samples: autosomes, PCAngsd") +
+          title = "All 190 samples: all scaffolds, ANGSD covariance") +
     theme_bw(base_size = 11) +
     theme(panel.grid.minor = element_blank(), legend.position = "right", legend.text = element_text(face = "italic"))
   for (ext in c("pdf", "png")) {
-    f <- paste0("PCA_autosomes_All190_", pcs[1], "_", pcs[2], ".", ext)
+    #f <- paste0("PCA_autosomes_All190_", pcs[1], "_", pcs[2], ".", ext)
+    f <- paste0("PCA_original_withX_All190_", pcs[1], "_", pcs[2], ".", ext)
     ggsave(f, p, width = 7.5, height = 5, dpi = 200); cat("Saved", f, "\n") }
 }
