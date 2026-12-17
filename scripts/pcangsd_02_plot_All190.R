@@ -16,7 +16,7 @@
 # Writes in dir: new      -> PCA_autosomes_All190_PC1_PC2 / _PC1_PC3 (.pdf, .png), pcangsd_autosomes_All190_scores.csv
 #                original -> PCA_original_withX_All190_PC1_PC2 / _PC1_PC3 (.pdf, .png), PCA_original_withX_All190_scores.csv
 
-version <- "new"          # "new" or "original"
+version <- "original"          # "new" or "original"
 
 library(ggplot2)
 dir  <- "G:/My Drive/MMMGL_Laptop_Files/GreenCanyon/Satt_WGS/WGS Analysis/autosomes/PCAngsd"   # .cov and BAM list
