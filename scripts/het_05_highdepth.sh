@@ -10,7 +10,9 @@
 #SBATCH --output=%x.%A.%a.out
 #SBATCH --error=%x.%A.%a.err
 #SBATCH --array=1-60%20
-# het_05_highdepth.sh  (v1, 17 Dec 2026; decided NV 17 Dec: animals A, settings A and B, masked and unmasked)
+# het_05_highdepth.sh  (v2, 17 Dec 2026: each task reads its own copy of the animal list; only task 1 writes
+#   het_hd/animals.txt. v1 failed for task 17 of job 224673: 48 tasks replaced the shared file at once (stale file
+#   handle). v1, 17 Dec 2026; decided NV 17 Dec: animals A, settings A and B, masked and unmasked)
 # Heterozygosity at 20x for comparison with published cetacean values. Copy of het_01_individual.sh (v2); changed
 # lines marked "# CHANGED". Two settings, run for every animal (odd task = A, even task = B):
 #   A = our het_01 settings at 20x: -GL 1, -minMapQ 20 -minQ 20, sites with 7-40 reads (1/3x-2x of 20x, same rule as
@@ -21,8 +23,8 @@
 #       chunks of covered sites (-nSites). Folding not stated there; folded here as in het_01. Their unmasked value
 #       is the comparable one.
 # Animals: het_depths.tsv rows with table depth >= 20x, minus het_exclude_library.txt (17 library-artefact animals)
-#   and minus 7Satt013 (relative of 7Satt014); 8Satt152/168/171 are not in het_depths.tsv. The list is written to
-#   het_hd/animals.txt (same on every task) and tasks beyond 2 x (number of animals) exit without doing anything.
+#   and minus 7Satt013 (relative of 7Satt014); 8Satt152/168/171 are not in het_depths.tsv. Every task builds the
+#   same list in its own file; task 1 also saves it as het_hd/animals.txt. Tasks beyond 2 x (number of animals) exit.
 # Outputs per animal and setting: het_hd/<ID>_<A|B>_het.tsv with genome-wide heterozygosity (summed SFS, as het_01)
 #   and the median over 20-Mb chunks (as plotted by Westbury et al. 2023, Fig. 4a), unmasked and masked.
 #   Delete het_hd/<ID>_<A|B>/<ID>.saf.* after checking.
@@ -43,14 +45,16 @@ mkdir -p $OUT
 # ---- animal list (deterministic; identical on every task) ----                            # CHANGED
 for f in $TAB $EXCL; do [ -s "$f" ] || { echo "ERROR: missing $f"; exit 1; }; done
 awk -F'\t' -v m=$MINDEP 'NR == FNR {x[$1] = 1; next} FNR > 1 && $3 + 0 >= m && !($1 in x) && $1 != "7Satt013" {print $1 "\t" $2 "\t" $3}' \
-  <(tr -d '\r' < $EXCL | awk 'NF') $TAB > $OUT/animals.$SLURM_ARRAY_TASK_ID.tmp
-N=$(wc -l < $OUT/animals.$SLURM_ARRAY_TASK_ID.tmp)
+  <(tr -d '\r' < $EXCL | awk 'NF') $TAB > $OUT/animals.task$SLURM_ARRAY_TASK_ID.txt
+LIST=$OUT/animals.task$SLURM_ARRAY_TASK_ID.txt
+N=$(wc -l < $LIST)
 [ "$N" -ge 1 ] || { echo "ERROR: no animals >= ${MINDEP}x"; exit 1; }
-mv $OUT/animals.$SLURM_ARRAY_TASK_ID.tmp $OUT/animals.txt
+[ $SLURM_ARRAY_TASK_ID -eq 1 ] && cp $LIST $OUT/animals.txt
 T=$SLURM_ARRAY_TASK_ID
-if [ $T -gt $((2 * N)) ]; then echo "Task $T: nothing to do ($N animals, $((2 * N)) tasks)"; exit 0; fi
+if [ $T -gt $((2 * N)) ]; then echo "Task $T: nothing to do ($N animals, $((2 * N)) tasks)"; rm -f $LIST; exit 0; fi
 I=$(( (T + 1) / 2 )); if [ $((T % 2)) -eq 1 ]; then SET=A; else SET=B; fi
-read ID GRP DEP <<< "$(awk -v i=$I 'NR == i {print $1, $2, $3}' $OUT/animals.txt)"
+read ID GRP DEP <<< "$(awk -v i=$I 'NR == i {print $1, $2, $3}' $LIST)"
+[ -n "$ID" ] && [ -n "$DEP" ] || { echo "ERROR: no animal for task $T in $LIST"; exit 1; }
 
 BAM=$BASEDIR/${ID}_clipped_realigned.bam
 W=$OUT/${ID}_$SET; mkdir -p $W
