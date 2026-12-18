@@ -3,6 +3,21 @@
 # Stenella_ROH_01-03 with corrected F_ROH (14 Dec 2026)
 # File: roh_outliers_rerun.R
 #
+# v2 (18 Dec 2026; decided NV 18 Dec, option A): ROH length classes relabelled.
+#   The class labels copied from script 01 sec. 3 gave ages 100x too old
+#   (e.g. ">15 Mb, <~333 gen"); script 01 sec. 2 uses the correct expected length
+#   L = 100 / (2g) cM (Thompson 2013, Genetics 194:301-326; as Stoffel et al. 2021,
+#   Nat Commun 12:2972), which with 1 Mb = 1 cM gives >15 Mb < 3.3 gen,
+#   4-15 Mb 3.3-12.5 gen, 0.5-4 Mb 12.5-100 gen, 0.1-0.5 Mb 100-500 gen. No class can
+#   be tied to a PSMC event (events >= ~10 kyr give ROH below the 100-kb filter).
+#   Now: classes named by length; expected age printed beside them, computed from the
+#   class bounds with the formula (approximate: exponential spread, 1 Mb = 1 cM);
+#   "PSMC-anchored" and "ancient" wording removed; legend title "ROH length class".
+#   The stacked-bar file is renamed ROH_Stacked_LengthClasses_scaf1-20.pdf (v1's
+#   ROH_Stacked_PSMCanchored_scaf1-20.pdf can be deleted); ROH_Outlier_Profile is
+#   overwritten with the new labels. Class bounds, colours, data, tests and every
+#   other figure unchanged.
+#
 # RUN AFTER: roh_froh_denominator_fix.R (reads its per-animal CSV)
 #
 # WHY: Stenella_ROH_01-03 used F_ROH with the wrong denominator (all contigs)
@@ -10,11 +25,10 @@
 # unrounded) gives 4 GOM outliers instead of 7. Everything below that depends
 # on F_ROH values or on the outlier set is rerun. Plot code, labels, colours and
 # settings are copied from scripts 01-03 unchanged; only the input values change.
-# (The PSMC-anchored class labels in script 01 are kept as-is here; whether
-# they still fit the corrected PSMC is a separate open item.)
+# (v1 kept the PSMC-anchored class labels of script 01; v2 replaces them, see above.)
 #
 # RERUN HERE:
-#   Script 01 sec. 3  ROH_Stacked_PSMCanchored   (animals ordered by F_ROH)
+#   Script 01 sec. 3  ROH_Stacked_LengthClasses  (animals ordered by F_ROH; v2 name)
 #   Script 01 sec. 4  outlier threshold, ROH_Outlier_Density, ROH_Outlier_Profile
 #   Script 01 sec. 5  long ROH burden table + Long_ROH_burden_labeled
 #   Script 02 B       ROH_PermutationTest (figure, corrected scale)
@@ -89,10 +103,16 @@ if (!setequal(outliers$Sample, pa$Sample[pa$outlier_new]))
   stop("Outlier set differs from roh_froh_denominator_fix.R output")
 cat("\n")
 
-class_levels <- c("Very Recent\n(>15 Mb, <~333 gen)",
-                  "Recent\n(4-15 Mb, ~333-1250 gen)",
-                  "Post-bottleneck\n(0.5-4 Mb, ~1250-10k gen)",
-                  "Ancestral\n(<0.5 Mb, >~10k gen)")
+# v2: length classes, with the expected generations to the common ancestor from
+# L = 100 / (2g) cM (Thompson 2013), 1 Mb = 1 cM: g = 100 / (2 * L_Mb)
+gen_of <- function(L_Mb) format(signif(100 / (2 * L_Mb), 3), trim = TRUE)
+class_levels <- c(sprintf(">15 Mb\n(< ~%s gen)", gen_of(15)),
+                  sprintf("4-15 Mb\n(~%s-%s gen)", gen_of(15), gen_of(4)),
+                  sprintf("0.5-4 Mb\n(~%s-%s gen)", gen_of(4), gen_of(0.5)),
+                  sprintf("%s-0.5 Mb\n(~%s-%s gen)", MIN_ROH_MB, gen_of(0.5), gen_of(MIN_ROH_MB)))
+stopifnot(min(segments_filtered$Length_Mb) >= MIN_ROH_MB)
+cat("ROH length classes (expected generations to the common ancestor):\n")
+cat(paste0("  ", gsub("\n", " ", class_levels), collapse = "\n"), "\n\n")
 class_cols <- setNames(c("#67000d", "#fc8d59", "#fee090", "#4575b4"), class_levels)
 
 segments_filtered <- segments_filtered %>%
@@ -117,11 +137,12 @@ fig2 <- ggplot(fig2_data, aes(x = Sample, y = Sum_Mb, fill = Class_anchored)) +
   theme(axis.text.x = element_blank(), axis.ticks.x = element_blank(),
         panel.grid.major = element_blank(), legend.position = "bottom",
         legend.title = element_text(face = "bold")) +
-  labs(title = "ROH Composition Anchored to PSMC Demographic Timeline",
-       subtitle = paste0("g = ", g, " yr | 1 Mb \u2248 1 cM assumed | sorted by F_ROH"),
+  labs(title = "ROH Composition by Length Class",
+       subtitle = paste0("Expected generations to the common ancestor: L = 100/(2g) cM, 1 Mb \u2248 1 cM (approximate; g = ",
+                         g, " yr) | segments > 100 kb | sorted by F_ROH"),
        y = "Total Length of ROH (Mb)",
-       x = "Individual (sorted by F_ROH, high \u2192 low)", fill = "ROH Time Class")
-ggsave(device = cairo_pdf, sfx("ROH_Stacked_PSMCanchored.pdf"), fig2, width = 14, height = 6)
+       x = "Individual (sorted by F_ROH, high \u2192 low)", fill = "ROH length class")
+ggsave(device = cairo_pdf, sfx("ROH_Stacked_LengthClasses.pdf"), fig2, width = 14, height = 6)
 
 # ── SCRIPT 01 SEC. 4: OUTLIER DENSITY + PROFILE ──────────────────────────────
 compare_data <- segments_filtered %>% filter(Location == "Gulf of Mexico") %>%
@@ -149,8 +170,8 @@ fig3b <- ggplot(fig3b_data, aes(x = Sample, y = Sum_Mb, fill = Class_anchored)) 
   theme_bw() +
   theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom") +
   labs(title = "ROH Profile of High-Inbreeding Outlier Individuals",
-       subtitle = "Is elevated F_ROH driven by long (recent) or short (ancient) segments?",
-       x = NULL, y = "Total ROH Length (Mb)", fill = "ROH Time Class")
+       subtitle = "Is elevated F_ROH driven by long (recent) or short (older) segments?",
+       x = NULL, y = "Total ROH Length (Mb)", fill = "ROH length class")
 ggsave(device = cairo_pdf, sfx("ROH_Outlier_Profile.pdf"), fig3b, width = 10, height = 6)
 
 # ── SCRIPT 01 SEC. 5: LONG ROH BURDEN ────────────────────────────────────────
